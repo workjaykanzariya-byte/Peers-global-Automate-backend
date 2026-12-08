@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Peers Automate — Publish Queue</title>
+  <link rel="icon" type="image/png" href="/brand/peers-automate-favicon.png">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    body { font-family: 'Inter', system-ui, -apple-system, sans-serif; }
+  </style>
+</head>
+<body class="bg-[#f4f6f9] text-slate-900 antialiased">
+  <div id="app-shell"></div>
+  <script src="/admin-layout.js"></script>
+  <script>
+    initAdminLayout("queue", "Publish Queue & Jobs");
+    (async () => {
+      const el = document.getElementById("content");
+      try {
+        const res = await fetch("/api/admin/publish-jobs");
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        const items = data.items || [];
+        el.innerHTML = renderTable(["Provider", "Account", "Status", "Attempts", "Error", "Created"], items.map(j => [
+          providerBadge(j.provider_key),
+          `<span class="font-medium text-slate-900">${j.account_name || "-"}</span>`,
+          statusBadge(j.status),
+          j.attempts,
+          `<div class="max-w-xs truncate text-red-600">${j.last_error || "-"}</div>`,
+          fmtDate(j.created_at)
+        ]));
+      } catch (err) {
+        el.innerHTML = `<div class="rounded-xl bg-red-50 border border-red-200 p-4 text-sm text-red-700">Failed to load publish jobs: ${err.message}</div>`;
+      }
+    })();
+  </script>
+</body>
+</html>

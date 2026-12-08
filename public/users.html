@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Peers Automate — Registered Users</title>
+  <link rel="icon" type="image/png" href="/brand/peers-automate-favicon.png">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    body { font-family: 'Inter', system-ui, -apple-system, sans-serif; }
+  </style>
+</head>
+<body class="bg-[#f4f6f9] text-slate-900 antialiased">
+  <div id="app-shell"></div>
+  <script src="/admin-layout.js"></script>
+  <script>
+    initAdminLayout("users", "Registered Users");
+    (async () => {
+      const el = document.getElementById("content");
+      try {
+        const res = await fetch("/api/admin/users");
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        const items = data.items || [];
+        el.innerHTML = renderTable(["Name", "Email", "Workspaces", "Created", "Action"], items.map(u => {
+          const accountsUrl = `/accounts?userId=${encodeURIComponent(u.id)}&userName=${encodeURIComponent(u.name || "")}&userEmail=${encodeURIComponent(u.email || "")}`;
+          const logsUrl = `/logs?actorEmail=${encodeURIComponent(u.email || "")}&userName=${encodeURIComponent(u.name || "")}`;
+          return [
+            `<a href="${accountsUrl}" class="font-medium text-emerald-700 hover:text-emerald-900 hover:underline">${u.name}</a>`,
+            u.email,
+            `<span class="inline-flex items-center px-2 py-0.5 rounded bg-slate-100 text-xs font-medium">${u.workspace_count}</span>`,
+            fmtDate(u.created_at),
+            `<div class="flex items-center gap-3">
+              <a href="${logsUrl}" class="text-xs font-medium text-blue-600 hover:text-blue-800 hover:underline">Activity</a>
+              <button onclick="deleteItem('users','${u.id}')" class="text-xs font-medium text-red-600 hover:text-red-800 hover:underline">Delete</button>
+            </div>`
+          ];
+        }));
+      } catch (err) {
+        el.innerHTML = `<div class="rounded-xl bg-red-50 border border-red-200 p-4 text-sm text-red-700">Failed to load users: ${err.message}</div>`;
+      }
+    })();
+  </script>
+</body>
+</html>

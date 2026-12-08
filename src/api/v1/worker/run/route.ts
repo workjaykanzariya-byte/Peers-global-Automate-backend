@@ -1,0 +1,163 @@
+import { NextRequest } from "next/server";
+import { and, eq, lte, inArray } from "drizzle-orm";
+import { getDb } from "@/db";
+import {
+  publishJobs,
+  posts,
+  postVariants,
+  socialAccounts,
+  mediaAssets,
+} from "@/db/schema";
+import { apiError, apiSuccess, createRequestId } from "@/lib/api/response";
+import { requireWorkspaceContext } from "@/lib/auth/session";
+import { getProviderAdapter } from "@/lib/providers/registry";
+
+const MAX_ATTEMPTS = 3;
+
+export async function POST(request: NextRequest) {
+  const requestId = createRequestId();
+  try {
+    const db = await getDb();
+    const ctx = await requireWorkspaceContext(request, db, "content.publish");
+
+    const now = new Date();
+    const dueJobs = await db
+      .select()
+      .from(publishJobs)
+      .where(
+        and(
+          eq(publishJobs.workspaceId, ctx.workspaceId),
+          eq(publishJobs.status, "PENDING"),
+          lte(publishJobs.runAt, now)
+        )
+      )
+      .limit(20);
+
+    const processed: Array<{ jobId: string; status: string }> = [];
+
+    for (const job of dueJobs) {
+      const [postRow] = await db
+        .select()
+        .from(posts)
+        .where(eq(posts.id, job.postId))
+        .limit(1);
+      const [variantRow] = await db
+        .select()
+        .from(postVariants)
+        .where(eq(postVariants.id, job.postVariantId))
+        .limit(1);
+      const [acctRow] = await db
+        .select()
+        .from(socialAccounts)
+        .where(eq(socialAccounts.id, job.socialAccountId))
+        .limit(1);
+
+      if (!postRow || !variantRow || !acctRow) {
+        await db
+          .update(publishJobs)
+          .set({ status: "FAILED", lastError: "Missing referenced record." })
+          .where(eq(publishJobs.id, job.id));
+        processed.push({ jobId: job.id, status: "FAILED" });
+        continue;
+      }
+
+      const adapter = getProviderAdapter(acctRow.providerKey);
+      if (!adapter || !adapter.publish) {
+        await db
+          .update(publishJobs)
+          .set({
+            status: "FAILED",
+            attempts: job.attempts + 1,
+            lastError: "Provider adapter unavailable.",
+          })
+          .where(eq(publishJobs.id, job.id));
+        processed.push({ jobId: job.id, status: "FAILED" });
+        continue;
+      }
+
+      const mediaIds = variantRow.mediaAssetIds ?? [];
+      const mediaRows =
+        mediaIds.length > 0
+          ? await db
+              .select({ mimeType: mediaAssets.mimeType })
+              .from(mediaAssets)
+              .where(inArray(mediaAssets.id, mediaIds))
+          : [];
+
+      const result = await adapter.publish(
+        {
+          externalAccountId: acctRow.externalAccountId,
+          displayName: acctRow.displayName,
+          handle: acctRow.handle,
+          accountType: acctRow.accountType,
+        },
+        {
+          text: variantRow.customCopy ?? postRow.sharedCopy,
+          mediaMimeTypes: mediaRows.map((m) => m.mimeType),
+        },
+        job.idempotencyKey
+      );
+
+      if (result.status === "PUBLISHED") {
+        await db
+          .update(publishJobs)
+          .set({
+            status: "PUBLISHED",
+            attempts: job.attempts + 1,
+            completedAt: new Date(),
+            lastError: null,
+          })
+          .where(eq(publishJobs.id, job.id));
+
+        await db
+          .update(postVariants)
+          .set({
+            targetStatus: "PUBLISHED",
+            externalPostId: result.externalPostId ?? null,
+            lastError: null,
+          })
+          .where(eq(postVariants.id, variantRow.id));
+
+        await db
+          .update(posts)
+          .set({ status: "PUBLISHED", updatedAt: new Date() })
+          .where(eq(posts.id, postRow.id));
+
+        processed.push({ jobId: job.id, status: "PUBLISHED" });
+      } else {
+        const nextAttempts = job.attempts + 1;
+        const deadLetter = !result.retryable || nextAttempts >= MAX_ATTEMPTS;
+        const backoffMs = Math.pow(2, nextAttempts) * 60_000;
+
+        await db
+          .update(publishJobs)
+          .set({
+            status: deadLetter ? "FAILED" : "PENDING",
+            attempts: nextAttempts,
+            runAt: deadLetter ? job.runAt : new Date(Date.now() + backoffMs),
+            lastError: result.errorMessage ?? "Publish error",
+          })
+          .where(eq(publishJobs.id, job.id));
+
+        if (deadLetter) {
+          await db
+            .update(postVariants)
+            .set({
+              targetStatus: "FAILED",
+              lastError: result.errorMessage ?? "Publish error",
+            })
+            .where(eq(postVariants.id, variantRow.id));
+        }
+
+        processed.push({
+          jobId: job.id,
+          status: deadLetter ? "FAILED" : "RETRY_SCHEDULED",
+        });
+      }
+    }
+
+    return apiSuccess({ processedCount: processed.length, processed }, requestId);
+  } catch (err) {
+    return apiError(err, requestId);
+  }
+}

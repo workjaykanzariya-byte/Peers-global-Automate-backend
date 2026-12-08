@@ -1,0 +1,229 @@
+import { NextRequest, NextResponse } from "next/server";
+import { and, eq, gt } from "drizzle-orm";
+import { getDb } from "@/db";
+import {
+  oauthStates,
+  socialAccounts,
+  oauthCredentials,
+  accountCapabilities,
+} from "@/db/schema";
+import {
+  ApiError,
+  apiError,
+  apiSuccess,
+  createRequestId,
+} from "@/lib/api/response";
+import { encryptSecret } from "@/lib/security/crypto";
+import { getProviderAdapter } from "@/lib/providers/registry";
+import { recordAuditEvent } from "@/lib/audit";
+
+export async function GET(
+  request: NextRequest,
+  context: { params: Promise<{ provider: string }> }
+) {
+  const requestId = createRequestId();
+  try {
+    const { provider } = await context.params;
+    const errorParam = request.nextUrl.searchParams.get("error");
+    const code = request.nextUrl.searchParams.get("code");
+    const state = request.nextUrl.searchParams.get("state");
+
+    if (errorParam) {
+      throw new ApiError(
+        400,
+        "VALIDATION_ERROR",
+        `Provider denied authorization: ${errorParam}`
+      );
+    }
+
+    if (!code || !state) {
+      throw new ApiError(
+        422,
+        "VALIDATION_ERROR",
+        "Missing required OAuth callback parameters (code, state)."
+      );
+    }
+
+    const db = await getDb();
+    const stateRows = await db
+      .select()
+      .from(oauthStates)
+      .where(
+        and(
+          eq(oauthStates.state, state),
+          eq(oauthStates.providerKey, provider),
+          gt(oauthStates.expiresAt, new Date())
+        )
+      )
+      .limit(1);
+
+    if (stateRows.length === 0) {
+      throw new ApiError(
+        400,
+        "VALIDATION_ERROR",
+        "Invalid or expired OAuth state."
+      );
+    }
+
+    const oauthState = stateRows[0];
+    // Consume state immediately (one-time use)
+    await db.delete(oauthStates).where(eq(oauthStates.id, oauthState.id));
+
+    const adapter = getProviderAdapter(provider);
+    if (!adapter) {
+      throw new ApiError(422, "NOT_SUPPORTED", "Provider adapter unavailable.");
+    }
+
+    let credential;
+    let eligible;
+    try {
+      credential = await adapter.handleOAuthCallback({
+        code,
+        state,
+        redirectUri: oauthState.redirectUri,
+        codeVerifier: oauthState.codeVerifier ?? undefined,
+      });
+
+      eligible = await adapter.listEligibleAccounts(credential);
+    } catch (providerErr) {
+      if (providerErr instanceof ApiError) throw providerErr;
+      const msg =
+        providerErr instanceof Error
+          ? providerErr.message
+          : "Provider OAuth exchange failed.";
+      throw new ApiError(502, "VALIDATION_ERROR", msg);
+    }
+    if (eligible.length === 0) {
+      throw new ApiError(
+        422,
+        "VALIDATION_ERROR",
+        "No eligible accounts returned by provider."
+      );
+    }
+
+    const connectedAccounts = [];
+    for (const ext of eligible) {
+      const capabilities = await adapter.getCapabilities(ext);
+
+      const existing = await db
+        .select({ id: socialAccounts.id })
+        .from(socialAccounts)
+        .where(
+          and(
+            eq(socialAccounts.workspaceId, oauthState.workspaceId),
+            eq(socialAccounts.providerKey, provider),
+            eq(socialAccounts.externalAccountId, ext.externalAccountId)
+          )
+        )
+        .limit(1);
+
+      let accountId: string;
+      if (existing.length > 0) {
+        accountId = existing[0].id;
+        await db
+          .update(socialAccounts)
+          .set({
+            displayName: ext.displayName,
+            handle: ext.handle,
+            avatarUrl: ext.avatarUrl ?? null,
+            healthStatus: "connected",
+            grantedScopes: credential.grantedScopes,
+            tokenExpiresAt: credential.expiresAt ?? null,
+            updatedAt: new Date(),
+          })
+          .where(eq(socialAccounts.id, accountId));
+      } else {
+        const [inserted] = await db
+          .insert(socialAccounts)
+          .values({
+            workspaceId: oauthState.workspaceId,
+            providerKey: provider,
+            externalAccountId: ext.externalAccountId,
+            displayName: ext.displayName,
+            handle: ext.handle,
+            avatarUrl: ext.avatarUrl ?? null,
+            accountType: ext.accountType,
+            healthStatus: "connected",
+            grantedScopes: credential.grantedScopes,
+            tokenExpiresAt: credential.expiresAt ?? null,
+          })
+          .returning({ id: socialAccounts.id });
+        accountId = inserted.id;
+      }
+
+      const encryptedAccessToken = encryptSecret(credential.accessToken);
+      const encryptedRefreshToken = credential.refreshToken
+        ? encryptSecret(credential.refreshToken)
+        : null;
+
+      await db
+        .insert(oauthCredentials)
+        .values({
+          workspaceId: oauthState.workspaceId,
+          socialAccountId: accountId,
+          encryptedAccessToken,
+          encryptedRefreshToken,
+          expiresAt: credential.expiresAt ?? null,
+        })
+        .onConflictDoUpdate({
+          target: oauthCredentials.socialAccountId,
+          set: {
+            encryptedAccessToken,
+            encryptedRefreshToken,
+            expiresAt: credential.expiresAt ?? null,
+            updatedAt: new Date(),
+          },
+        });
+
+      await db
+        .insert(accountCapabilities)
+        .values({
+          workspaceId: oauthState.workspaceId,
+          socialAccountId: accountId,
+          ...capabilities,
+        })
+        .onConflictDoUpdate({
+          target: accountCapabilities.socialAccountId,
+          set: capabilities,
+        });
+
+      await recordAuditEvent(db, {
+        workspaceId: oauthState.workspaceId,
+        actorUserId: oauthState.userId,
+        action: "social_account.connected",
+        resourceType: "social_account",
+        resourceId: accountId,
+        metadata: {
+          provider,
+          externalAccountId: ext.externalAccountId,
+          isSandbox: capabilities.isSandbox,
+        },
+        requestId,
+        ipAddress: request.headers.get("x-forwarded-for"),
+      });
+
+      connectedAccounts.push({
+        id: accountId,
+        providerKey: provider,
+        displayName: ext.displayName,
+        handle: ext.handle,
+        capabilities,
+      });
+    }
+
+    const acceptsJson = request.headers
+      .get("accept")
+      ?.includes("application/json");
+    if (acceptsJson) {
+      return apiSuccess({ connectedAccounts }, requestId);
+    }
+
+    const redirectBase =
+      process.env.NEXT_PUBLIC_APP_URL || request.nextUrl.origin;
+    return NextResponse.redirect(
+      new URL("/settings?connected=1", redirectBase)
+    );
+  } catch (err) {
+    return apiError(err, requestId);
+  }
+}

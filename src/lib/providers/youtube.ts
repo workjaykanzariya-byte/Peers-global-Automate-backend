@@ -1,0 +1,280 @@
+import crypto from "node:crypto";
+import fs from "node:fs/promises";
+import path from "node:path";
+import {
+  AuthorizationUrl,
+  CapabilitySet,
+  CredentialResult,
+  ExternalAccount,
+  OAuthCallbackParams,
+  OAuthContext,
+  PostPayload,
+  PublishResult,
+  SocialProviderAdapter,
+  ValidationResult,
+} from "./types";
+
+const YOUTUBE_MAX_DESCRIPTION = 5000;
+const YOUTUBE_SCOPES = [
+  "https://www.googleapis.com/auth/youtube.readonly",
+  "https://www.googleapis.com/auth/youtube.upload",
+];
+
+function toBase64UrlSha256(verifier: string): string {
+  return crypto.createHash("sha256").update(verifier).digest("base64url");
+}
+
+/**
+ * Official Google OAuth 2.0 + YouTube Data API v3 adapter.
+ * Requires GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in server environment.
+ */
+export class YouTubeAdapter implements SocialProviderAdapter {
+  readonly providerKey = "youtube";
+
+  async getCapabilities(): Promise<CapabilitySet> {
+    return {
+      canPublish: true,
+      canSchedule: false,
+      canInbox: false,
+      canAnalytics: false,
+      canListening: false,
+      maxTextLength: YOUTUBE_MAX_DESCRIPTION,
+      supportedMediaTypes: ["video/mp4"],
+      isSandbox: false,
+    };
+  }
+
+  async beginOAuth(context: OAuthContext): Promise<AuthorizationUrl> {
+    const clientId = process.env.GOOGLE_CLIENT_ID;
+    if (!clientId) {
+      throw new Error("GOOGLE_CLIENT_ID is not configured.");
+    }
+
+    const url = new URL("https://accounts.google.com/o/oauth2/v2/auth");
+    url.searchParams.set("client_id", clientId);
+    url.searchParams.set("redirect_uri", context.redirectUri);
+    url.searchParams.set("response_type", "code");
+    url.searchParams.set("scope", YOUTUBE_SCOPES.join(" "));
+    url.searchParams.set("access_type", "offline");
+    url.searchParams.set("prompt", "consent");
+    url.searchParams.set("state", context.state);
+
+    if (context.codeVerifier) {
+      url.searchParams.set(
+        "code_challenge",
+        toBase64UrlSha256(context.codeVerifier)
+      );
+      url.searchParams.set("code_challenge_method", "S256");
+    }
+
+    return {
+      url: url.toString(),
+      state: context.state,
+      usesPkce: Boolean(context.codeVerifier),
+    };
+  }
+
+  async handleOAuthCallback(
+    params: OAuthCallbackParams
+  ): Promise<CredentialResult> {
+    const clientId = process.env.GOOGLE_CLIENT_ID;
+    const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
+    if (!clientId || !clientSecret) {
+      throw new Error("GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are required.");
+    }
+
+    const body = new URLSearchParams({
+      code: params.code,
+      client_id: clientId,
+      client_secret: clientSecret,
+      redirect_uri: params.redirectUri,
+      grant_type: "authorization_code",
+    });
+    if (params.codeVerifier) {
+      body.set("code_verifier", params.codeVerifier);
+    }
+
+    const res = await fetch("https://oauth2.googleapis.com/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: body.toString(),
+    });
+
+    if (!res.ok) {
+      const errText = await res.text();
+      throw new Error(`Google token exchange failed (${res.status}): ${errText}`);
+    }
+
+    const data = (await res.json()) as {
+      access_token: string;
+      refresh_token?: string;
+      expires_in?: number;
+      scope?: string;
+    };
+
+    return {
+      accessToken: data.access_token,
+      refreshToken: data.refresh_token,
+      expiresAt: data.expires_in
+        ? new Date(Date.now() + data.expires_in * 1000)
+        : undefined,
+      grantedScopes: data.scope ? data.scope.split(" ") : YOUTUBE_SCOPES,
+    };
+  }
+
+  async listEligibleAccounts(
+    credential: CredentialResult
+  ): Promise<ExternalAccount[]> {
+    const res = await fetch(
+      "https://www.googleapis.com/youtube/v3/channels?part=snippet&mine=true",
+      {
+        headers: { Authorization: `Bearer ${credential.accessToken}` },
+      }
+    );
+
+    if (!res.ok) {
+      const errText = await res.text();
+      throw new Error(`YouTube channel lookup failed (${res.status}): ${errText}`);
+    }
+
+    const data = (await res.json()) as {
+      items?: Array<{
+        id: string;
+        snippet?: {
+          title?: string;
+          customUrl?: string;
+          thumbnails?: { default?: { url?: string } };
+        };
+      }>;
+    };
+
+    return (data.items ?? []).map((ch) => ({
+      externalAccountId: ch.id,
+      displayName: ch.snippet?.title || `YouTube Channel (${ch.id})`,
+      handle: ch.snippet?.customUrl || `@channel_${ch.id.slice(0, 8)}`,
+      avatarUrl: ch.snippet?.thumbnails?.default?.url,
+      accountType: "youtube_channel",
+    }));
+  }
+
+  async validatePost(
+    _account: ExternalAccount,
+    post: PostPayload
+  ): Promise<ValidationResult> {
+    const errors: string[] = [];
+    if (!post.text || post.text.trim().length === 0) {
+      errors.push("YouTube video title/description cannot be empty.");
+    }
+    if (post.text.length > YOUTUBE_MAX_DESCRIPTION) {
+      errors.push(
+        `YouTube description exceeds ${YOUTUBE_MAX_DESCRIPTION} characters.`
+      );
+    }
+    if (!post.mediaMimeTypes.includes("video/mp4")) {
+      errors.push("YouTube requires an attached video/mp4 file.");
+    }
+    return { valid: errors.length === 0, errors };
+  }
+
+  async publish(
+    account: ExternalAccount,
+    post: PostPayload
+  ): Promise<PublishResult> {
+    const validation = await this.validatePost(account, post);
+    if (!validation.valid) {
+      return {
+        status: "FAILED",
+        errorCode: "VALIDATION_ERROR",
+        errorMessage: validation.errors.join(" "),
+        retryable: false,
+      };
+    }
+
+    if (!post.accessToken) {
+      return {
+        status: "FAILED",
+        errorCode: "UNAUTHORIZED",
+        errorMessage: "Missing YouTube OAuth access token. Reconnect YouTube in Settings.",
+        retryable: false,
+      };
+    }
+
+    const videoUrl = (post.mediaUrls ?? []).find((u) => u.startsWith("/uploads/"));
+    if (!videoUrl) {
+      return {
+        status: "NOT_SUPPORTED",
+        errorCode: "NOT_SUPPORTED",
+        errorMessage: "YouTube upload requires a locally uploaded MP4 file in Content Library.",
+        retryable: false,
+      };
+    }
+
+    const absPath = path.join(process.cwd(), "public", videoUrl.replace(/^\/+/, ""));
+    const fileBuffer = await fs.readFile(absPath);
+    const title = post.text.split("\n")[0].slice(0, 95) || "Uploaded via Peers Automate";
+
+    const initRes = await fetch(
+      "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status",
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${post.accessToken}`,
+          "Content-Type": "application/json; charset=UTF-8",
+          "X-Upload-Content-Length": String(fileBuffer.byteLength),
+          "X-Upload-Content-Type": "video/mp4",
+        },
+        body: JSON.stringify({
+          snippet: { title, description: post.text },
+          status: {
+            privacyStatus: post.privacyStatus === "public" ? "public" : "private",
+          },
+        }),
+      }
+    );
+
+    if (!initRes.ok) {
+      const errText = await initRes.text();
+      return {
+        status: "FAILED",
+        errorCode: "PROVIDER_ERROR",
+        errorMessage: `YouTube upload init failed (${initRes.status}): ${errText}`,
+        retryable: initRes.status >= 500 || initRes.status === 429,
+      };
+    }
+
+    const uploadLocation = initRes.headers.get("location");
+    if (!uploadLocation) {
+      return {
+        status: "FAILED",
+        errorCode: "PROVIDER_ERROR",
+        errorMessage: "YouTube did not return a resumable upload URL.",
+        retryable: false,
+      };
+    }
+
+    const putRes = await fetch(uploadLocation, {
+      method: "PUT",
+      headers: {
+        "Content-Type": "video/mp4",
+        "Content-Length": String(fileBuffer.byteLength),
+      },
+      body: new Uint8Array(fileBuffer),
+    });
+
+    if (!putRes.ok) {
+      const errText = await putRes.text();
+      return {
+        status: "FAILED",
+        errorCode: "PROVIDER_ERROR",
+        errorMessage: `YouTube binary upload failed (${putRes.status}): ${errText}`,
+        retryable: putRes.status >= 500,
+      };
+    }
+
+    const videoJson = (await putRes.json()) as { id?: string };
+    return {
+      status: "PUBLISHED",
+      externalPostId: videoJson.id,
+    };
+  }
+}

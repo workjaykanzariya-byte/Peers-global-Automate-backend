@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Peers Automate — Audit Logs</title>
+  <link rel="icon" type="image/png" href="/brand/peers-automate-favicon.png">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    body { font-family: 'Inter', system-ui, -apple-system, sans-serif; }
+  </style>
+</head>
+<body class="bg-[#f4f6f9] text-slate-900 antialiased">
+  <div id="app-shell"></div>
+  <script src="/admin-layout.js"></script>
+  <script>
+    const params = new URLSearchParams(location.search);
+    const actorEmail = params.get("actorEmail");
+    const userName = params.get("userName") || actorEmail || "";
+
+    initAdminLayout("logs", actorEmail ? `${userName} — Activity Logs` : "User Activity & Audit Logs");
+    (async () => {
+      const el = document.getElementById("content");
+      try {
+        const res = await fetch("/api/admin/audit-logs");
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        let items = data.items || [];
+        if (actorEmail) {
+          items = items.filter(l => (l.actor_email || "").toLowerCase() === actorEmail.toLowerCase());
+        }
+
+        const header = actorEmail ? `
+          <div class="mb-4 flex items-center justify-between">
+            <div class="flex items-center gap-2 text-sm">
+              <a href="/users" class="text-emerald-600 hover:underline font-medium">← All Users</a>
+              <span class="text-slate-400">/</span>
+              <span class="font-semibold text-slate-800">${userName}</span>
+              <span class="text-slate-400 text-xs">(${actorEmail})</span>
+            </div>
+            <span class="text-xs text-slate-500">${items.length} log(s)</span>
+          </div>
+        ` : "";
+
+        el.innerHTML = header + renderTable(["Action", "Actor", "Resource", "Created"], items.map(l => [
+          `<span class="font-mono text-xs bg-slate-100 px-2 py-0.5 rounded text-slate-700">${l.action}</span>`,
+          l.actor_email || "-",
+          `${l.resource_type} (${(l.resource_id || "").slice(0, 8)})`,
+          fmtDate(l.created_at)
+        ]));
+      } catch (err) {
+        el.innerHTML = `<div class="rounded-xl bg-red-50 border border-red-200 p-4 text-sm text-red-700">Failed to load activity logs: ${err.message}</div>`;
+      }
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,97 @@
+import { NextRequest } from "next/server";
+import { getDb } from "@/db";
+import { oauthStates } from "@/db/schema";
+import {
+  ApiError,
+  apiError,
+  apiSuccess,
+  createRequestId,
+} from "@/lib/api/response";
+import { requireWorkspaceContext } from "@/lib/auth/session";
+import { generateSecureToken } from "@/lib/security/crypto";
+import {
+  getProviderAdapter,
+  getProviderCatalogEntry,
+} from "@/lib/providers/registry";
+import { recordAuditEvent } from "@/lib/audit";
+
+export async function POST(
+  request: NextRequest,
+  context: { params: Promise<{ provider: string }> }
+) {
+  const requestId = createRequestId();
+  try {
+    const { provider } = await context.params;
+    const db = await getDb();
+    const ctx = await requireWorkspaceContext(request, db, "social.manage");
+
+    const catalog = getProviderCatalogEntry(provider);
+    if (!catalog) {
+      throw new ApiError(404, "NOT_FOUND", `Unknown provider: ${provider}`);
+    }
+    if (!catalog.configured) {
+      throw new ApiError(
+        422,
+        "NOT_SUPPORTED",
+        `Provider '${catalog.name}' is not configured. Missing: ${catalog.requiredEnvVars.join(", ")}.`
+      );
+    }
+
+    const adapter = getProviderAdapter(provider);
+    if (!adapter) {
+      throw new ApiError(
+        422,
+        "NOT_SUPPORTED",
+        `Provider adapter for '${provider}' is not enabled yet.`
+      );
+    }
+
+    const state = generateSecureToken(24);
+    const codeVerifier = generateSecureToken(32);
+    const origin =
+      process.env.NEXT_PUBLIC_APP_URL ||
+      request.nextUrl.origin ||
+      "http://localhost:3000";
+    const redirectUri = `${origin}/api/v1/oauth/${provider}/callback`;
+
+    await db.insert(oauthStates).values({
+      workspaceId: ctx.workspaceId,
+      userId: ctx.userId,
+      providerKey: provider,
+      state,
+      codeVerifier,
+      redirectUri,
+      expiresAt: new Date(Date.now() + 10 * 60 * 1000),
+    });
+
+    const authUrl = await adapter.beginOAuth({
+      workspaceId: ctx.workspaceId,
+      userId: ctx.userId,
+      state,
+      redirectUri,
+      codeVerifier,
+    });
+
+    await recordAuditEvent(db, {
+      workspaceId: ctx.workspaceId,
+      organizationId: ctx.organizationId,
+      actorUserId: ctx.userId,
+      action: "social_account.oauth_started",
+      resourceType: "social_provider",
+      resourceId: provider,
+      requestId,
+      ipAddress: request.headers.get("x-forwarded-for"),
+    });
+
+    return apiSuccess(
+      {
+        provider,
+        authorizationUrl: authUrl.url,
+        state: authUrl.state,
+      },
+      requestId
+    );
+  } catch (err) {
+    return apiError(err, requestId);
+  }
+}

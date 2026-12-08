@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Peers Automate — Memberships</title>
+  <link rel="icon" type="image/png" href="/brand/peers-automate-favicon.png">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    body { font-family: 'Inter', system-ui, -apple-system, sans-serif; }
+  </style>
+</head>
+<body class="bg-[#f4f6f9] text-slate-900 antialiased">
+  <div id="app-shell"></div>
+  <dialog id="membership-dialog" aria-labelledby="membership-title" class="m-auto w-[calc(100%-2rem)] max-w-md rounded-xl bg-white p-6 shadow-xl backdrop:bg-slate-900/50">
+    <form id="membership-form" class="space-y-4">
+      <h2 id="membership-title" class="text-lg font-semibold"></h2>
+      <label class="block text-sm font-medium">
+        Membership name
+        <input id="subscription-plan" class="mt-1 w-full rounded-lg border border-slate-300 p-2" required />
+      </label>
+      <div class="grid grid-cols-2 gap-3">
+        <label class="text-sm font-medium">
+          Price
+          <input id="plan-price" type="text" inputmode="decimal" pattern="[0-9]{1,10}([.][0-9]{1,2})?" required class="mt-1 w-full rounded-lg border border-slate-300 p-2" />
+        </label>
+        <label class="text-sm font-medium">
+          Currency
+          <input id="plan-currency" type="text" placeholder="INR" maxlength="3" pattern="[A-Za-z]{3}" required class="mt-1 w-full rounded-lg border border-slate-300 p-2 uppercase" />
+        </label>
+      </div>
+      <label class="block text-sm font-medium">
+        Status
+        <input id="membership-status" class="mt-1 w-full rounded-lg border border-slate-300 p-2" required />
+      </label>
+      <div class="grid grid-cols-2 gap-3">
+        <label class="text-sm font-medium">
+          Member limit
+          <input id="subscription-members" type="number" min="0" max="2147483647" required class="mt-1 w-full rounded-lg border border-slate-300 p-2" />
+        </label>
+        <label class="text-sm font-medium">
+          Social account limit
+          <input id="subscription-accounts" type="number" min="0" max="2147483647" required class="mt-1 w-full rounded-lg border border-slate-300 p-2" />
+        </label>
+      </div>
+      <p id="form-error" role="alert" class="text-sm text-red-700"></p>
+      <div class="flex justify-end gap-2">
+        <button id="cancel-membership" type="button" class="rounded-lg border border-slate-300 px-4 py-2 text-sm">Cancel</button>
+        <button id="save-membership" class="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"></button>
+      </div>
+    </form>
+  </dialog>
+  <script src="/admin-layout.js"></script>
+  <script src="/memberships.js"></script>
+</body>
+</html>
