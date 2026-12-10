@@ -13,7 +13,7 @@
 </head>
 <body class="bg-[#f4f6f9] text-slate-900 antialiased">
   <div id="app-shell"></div>
-  <script src="/admin-layout.js"></script>
+  <script src="/admin/admin-layout.js"></script>
   <script>
     initAdminLayout("users", "Registered Users");
     (async () => {
@@ -24,8 +24,8 @@
         if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
         const items = data.items || [];
         el.innerHTML = renderTable(["Name", "Email", "Workspaces", "Created", "Action"], items.map(u => {
-          const accountsUrl = `/accounts?userId=${encodeURIComponent(u.id)}&userName=${encodeURIComponent(u.name || "")}&userEmail=${encodeURIComponent(u.email || "")}`;
-          const logsUrl = `/logs?actorEmail=${encodeURIComponent(u.email || "")}&userName=${encodeURIComponent(u.name || "")}`;
+          const accountsUrl = `/admin/accounts?userId=${encodeURIComponent(u.id)}&userName=${encodeURIComponent(u.name || "")}&userEmail=${encodeURIComponent(u.email || "")}`;
+          const logsUrl = `/admin/logs?actorEmail=${encodeURIComponent(u.email || "")}&userName=${encodeURIComponent(u.name || "")}`;
           return [
             `<a href="${accountsUrl}" class="font-medium text-emerald-700 hover:text-emerald-900 hover:underline">${u.name}</a>`,
             u.email,

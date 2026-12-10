@@ -13,7 +13,7 @@
 </head>
 <body class="bg-[#f4f6f9] text-slate-900 antialiased">
   <div id="app-shell"></div>
-  <script src="/admin-layout.js"></script>
+  <script src="/admin/admin-layout.js"></script>
   <script>
     const params = new URLSearchParams(location.search);
     const accountId = params.get("accountId");
@@ -33,7 +33,7 @@
           el.innerHTML = `
             <div class="mb-4 flex items-center justify-between">
               <div class="flex items-center gap-2 text-sm">
-                <a href="/accounts" class="text-emerald-600 hover:underline font-medium">← All Social Accounts</a>
+                <a href="/admin/accounts" class="text-emerald-600 hover:underline font-medium">← All Social Accounts</a>
                 <span class="text-slate-400">/</span>
                 ${providerBadge(provider)}
                 <span class="font-semibold text-slate-800">${accountName}</span>

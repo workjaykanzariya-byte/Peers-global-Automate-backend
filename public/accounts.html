@@ -13,7 +13,7 @@
 </head>
 <body class="bg-[#f4f6f9] text-slate-900 antialiased">
   <div id="app-shell"></div>
-  <script src="/admin-layout.js"></script>
+  <script src="/admin/admin-layout.js"></script>
   <script>
     const params = new URLSearchParams(location.search);
     const userId = params.get("userId");
@@ -33,7 +33,7 @@
         const header = userId ? `
           <div class="mb-4 flex items-center justify-between">
             <div class="flex items-center gap-2 text-sm">
-              <a href="/users" class="text-emerald-600 hover:underline font-medium">← All Users</a>
+              <a href="/admin/users" class="text-emerald-600 hover:underline font-medium">← All Users</a>
               <span class="text-slate-400">/</span>
               <span class="font-semibold text-slate-800">${userName}</span>
               <span class="text-slate-400 text-xs">(${userEmail})</span>
@@ -43,7 +43,7 @@
         ` : "";
 
         el.innerHTML = header + renderTable(["Provider", "Display Name", "Handle", "Workspace", "Connected"], items.map(a => {
-          const postUrl = `/posts?accountId=${encodeURIComponent(a.id)}&accountName=${encodeURIComponent(a.display_name || "")}&provider=${encodeURIComponent(a.provider_key || "")}&handle=${encodeURIComponent(a.handle || "")}`;
+          const postUrl = `/admin/posts?accountId=${encodeURIComponent(a.id)}&accountName=${encodeURIComponent(a.display_name || "")}&provider=${encodeURIComponent(a.provider_key || "")}&handle=${encodeURIComponent(a.handle || "")}`;
           return [
             providerBadge(a.provider_key),
             `<a href="${postUrl}" class="font-medium text-emerald-700 hover:text-emerald-900 hover:underline">${a.display_name}</a>`,
