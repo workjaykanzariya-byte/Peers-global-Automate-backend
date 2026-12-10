@@ -13,7 +13,7 @@
 </head>
 <body class="bg-[#f4f6f9] text-slate-900 antialiased">
   <div id="app-shell"></div>
-  <script src="/admin-layout.js"></script>
+  <script src="/admin/admin-layout.js"></script>
   <script>
     const params = new URLSearchParams(location.search);
     const actorEmail = params.get("actorEmail");
@@ -34,7 +34,7 @@
         const header = actorEmail ? `
           <div class="mb-4 flex items-center justify-between">
             <div class="flex items-center gap-2 text-sm">
-              <a href="/users" class="text-emerald-600 hover:underline font-medium">← All Users</a>
+              <a href="/admin/users" class="text-emerald-600 hover:underline font-medium">← All Users</a>
               <span class="text-slate-400">/</span>
               <span class="font-semibold text-slate-800">${userName}</span>
               <span class="text-slate-400 text-xs">(${actorEmail})</span>

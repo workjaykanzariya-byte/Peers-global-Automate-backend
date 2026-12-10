@@ -12,8 +12,13 @@
   </style>
 </head>
 <body class="bg-[#f4f6f9] text-slate-900 antialiased">
+  <script>
+    fetch("/api/admin/me", { credentials: "same-origin" })
+      .then((response) => { if (!response.ok) location.replace("/admin/login"); })
+      .catch(() => location.replace("/admin/login"));
+  </script>
   <div id="app-shell"></div>
-  <script src="/admin-layout.js"></script>
+  <script src="/admin/admin-layout.js"></script>
   <script>
     initAdminLayout("overview", "Dashboard Overview");
     (async () => {
@@ -26,12 +31,12 @@
         ]);
 
         const kpis = [
-          { label: "Registered Users", val: overviewRes.users, color: "border-l-emerald-500", sub: "Active SaaS accounts", href: "/users" },
-          { label: "Workspaces", val: overviewRes.workspaces, color: "border-l-blue-500", sub: "Team environments", href: "/teams" },
-          { label: "Social Accounts", val: overviewRes.socialAccounts, color: "border-l-purple-500", sub: "Connected channels", href: "/accounts" },
-          { label: "Total Posts", val: overviewRes.posts, color: "border-l-amber-500", sub: "Created & scheduled", href: "/posts" },
-          { label: "Publish Jobs", val: overviewRes.publishJobs, color: "border-l-cyan-500", sub: "Queue executions", href: "/queue" },
-          { label: "Audit Logs", val: overviewRes.auditLogs, color: "border-l-slate-500", sub: "System events", href: "/logs" },
+          { label: "Registered Users", val: overviewRes.users, color: "border-l-emerald-500", sub: "Active SaaS accounts", href: "/admin/users" },
+          { label: "Workspaces", val: overviewRes.workspaces, color: "border-l-blue-500", sub: "Team environments", href: "/admin/teams" },
+          { label: "Social Accounts", val: overviewRes.socialAccounts, color: "border-l-purple-500", sub: "Connected channels", href: "/admin/accounts" },
+          { label: "Total Posts", val: overviewRes.posts, color: "border-l-amber-500", sub: "Created & scheduled", href: "/admin/posts" },
+          { label: "Publish Jobs", val: overviewRes.publishJobs, color: "border-l-cyan-500", sub: "Queue executions", href: "/admin/queue" },
+          { label: "Audit Logs", val: overviewRes.auditLogs, color: "border-l-slate-500", sub: "System events", href: "/admin/logs" },
         ];
 
         const recentPosts = (postsRes.items || []).slice(0, 5);
@@ -52,7 +57,7 @@
             <div class="bg-white rounded-xl border border-slate-200 shadow-sm flex flex-col">
               <div class="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
                 <div class="font-semibold text-sm text-slate-800">Recent Social Posts Stream</div>
-                <a href="/posts" class="text-xs font-medium text-emerald-600 hover:underline">View all</a>
+                <a href="/admin/posts" class="text-xs font-medium text-emerald-600 hover:underline">View all</a>
               </div>
               <div class="divide-y divide-slate-100">
                 ${recentPosts.length === 0 ? `<div class="p-6 text-center text-sm text-slate-400">No posts yet.</div>` : recentPosts.map(p => `
@@ -71,7 +76,7 @@
             <div class="bg-white rounded-xl border border-slate-200 shadow-sm flex flex-col">
               <div class="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
                 <div class="font-semibold text-sm text-slate-800">Publish Queue Activity</div>
-                <a href="/queue" class="text-xs font-medium text-emerald-600 hover:underline">View all</a>
+                <a href="/admin/queue" class="text-xs font-medium text-emerald-600 hover:underline">View all</a>
               </div>
               <div class="divide-y divide-slate-100">
                 ${recentJobs.length === 0 ? `<div class="p-6 text-center text-sm text-slate-400">No publish jobs yet.</div>` : recentJobs.map(j => `

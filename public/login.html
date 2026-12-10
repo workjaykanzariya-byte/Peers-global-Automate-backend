@@ -42,7 +42,7 @@
   </div>
 
   <script>
-    fetch("/api/admin/me").then(r => { if (r.ok) location.href = "/"; });
+    fetch("/api/admin/me").then(r => { if (r.ok) location.href = "/admin"; });
 
     document.getElementById("login-form").addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -63,7 +63,7 @@
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || "Login failed");
-        location.href = "/";
+        location.href = "/admin";
       } catch (err) {
         errBox.textContent = err.message;
         errBox.classList.remove("hidden");

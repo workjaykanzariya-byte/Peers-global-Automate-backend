@@ -1,13 +1,13 @@
 // Shared Hootsuite-style Admin Layout & Helpers
 async function adminLogout() {
   await fetch("/api/admin/logout", { method: "POST" });
-  location.href = "/login";
+  location.href = "/admin/login";
 }
 
 function initAdminLayout(activePage, pageTitle) {
   fetch("/api/admin/me").then(async (r) => {
     if (!r.ok) {
-      location.href = "/login";
+      location.href = "/admin/login";
       return;
     }
     const me = await r.json().catch(() => ({}));
@@ -21,14 +21,14 @@ function initAdminLayout(activePage, pageTitle) {
     if (avatarEl) avatarEl.textContent = name.slice(0, 2).toUpperCase();
   });
   const navItems = [
-    { id: "overview", href: "/", label: "Home", icon: `<path stroke-linecap="round" stroke-linejoin="round" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"/>` },
-    { id: "posts", href: "/posts", label: "Posts", icon: `<path stroke-linecap="round" stroke-linejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/>` },
-    { id: "accounts", href: "/accounts", label: "Accounts", icon: `<path stroke-linecap="round" stroke-linejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/>` },
-    { id: "queue", href: "/queue", label: "Queue", icon: `<path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/>` },
-    { id: "teams", href: "/teams", label: "Teams", icon: `<path stroke-linecap="round" stroke-linejoin="round" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"/>` },
-    { id: "memberships", href: "/memberships", label: "Memberships", icon: `<path stroke-linecap="round" stroke-linejoin="round" d="M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2m20 0v-2a4 4 0 00-3-4m-4-12a4 4 0 010 8M13 7a4 4 0 11-8 0 4 4 0 018 0z"/>` },
-    { id: "users", href: "/users", label: "Users", icon: `<path stroke-linecap="round" stroke-linejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/>` },
-    { id: "logs", href: "/logs", label: "Logs", icon: `<path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>` },
+    { id: "overview", href: "/admin", label: "Home", icon: `<path stroke-linecap="round" stroke-linejoin="round" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"/>` },
+    { id: "posts", href: "/admin/posts", label: "Posts", icon: `<path stroke-linecap="round" stroke-linejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/>` },
+    { id: "accounts", href: "/admin/accounts", label: "Accounts", icon: `<path stroke-linecap="round" stroke-linejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/>` },
+    { id: "queue", href: "/admin/queue", label: "Queue", icon: `<path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/>` },
+    { id: "teams", href: "/admin/teams", label: "Teams", icon: `<path stroke-linecap="round" stroke-linejoin="round" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"/>` },
+    { id: "memberships", href: "/admin/memberships", label: "Memberships", icon: `<path stroke-linecap="round" stroke-linejoin="round" d="M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2m20 0v-2a4 4 0 00-3-4m-4-12a4 4 0 010 8M13 7a4 4 0 11-8 0 4 4 0 018 0z"/>` },
+    { id: "users", href: "/admin/users", label: "Users", icon: `<path stroke-linecap="round" stroke-linejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/>` },
+    { id: "logs", href: "/admin/logs", label: "Logs", icon: `<path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>` },
   ];
 
   const shell = document.getElementById("app-shell");
@@ -37,7 +37,7 @@ function initAdminLayout(activePage, pageTitle) {
   shell.innerHTML = `
     <div class="flex h-screen overflow-hidden">
       <aside class="flex w-14 shrink-0 flex-col border-r border-slate-200 bg-white text-slate-700 sm:w-56 lg:w-64">
-        <a href="/" class="flex h-20 shrink-0 items-center justify-center border-b border-slate-100 px-2 sm:px-4" aria-label="Peers Automate home">
+        <a href="/admin" class="flex h-20 shrink-0 items-center justify-center border-b border-slate-100 px-2 sm:px-4" aria-label="Peers Automate home">
           <img src="/brand/peers-automate-favicon.png" alt="" width="36" height="36" class="h-9 w-9 shrink-0 rounded-full sm:hidden" />
           <img src="/brand/peers-automate-logo.jpg" alt="" width="1024" height="341" class="hidden h-auto w-full max-w-[13rem] sm:block" />
         </a>
