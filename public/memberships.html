@@ -31,8 +31,15 @@
         </label>
       </div>
       <label class="block text-sm font-medium">
+        Membership duration in days
+        <input id="plan-duration" type="number" min="1" max="3650" required class="mt-1 w-full rounded-lg border border-slate-300 p-2" />
+      </label>
+      <label class="block text-sm font-medium">
         Status
-        <input id="membership-status" class="mt-1 w-full rounded-lg border border-slate-300 p-2" required />
+        <select id="membership-status" class="mt-1 w-full rounded-lg border border-slate-300 p-2" required>
+          <option value="active">Active — visible on the website</option>
+          <option value="inactive">Inactive — hidden from the website</option>
+        </select>
       </label>
       <div class="grid grid-cols-2 gap-3">
         <label class="text-sm font-medium">

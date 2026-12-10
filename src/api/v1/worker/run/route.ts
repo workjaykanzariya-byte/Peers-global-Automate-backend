@@ -7,7 +7,9 @@ import {
   postVariants,
   socialAccounts,
   mediaAssets,
+  oauthCredentials,
 } from "@/db/schema";
+import { decryptSecret } from "@/lib/security/crypto";
 import { apiError, apiSuccess, createRequestId } from "@/lib/api/response";
 import { requireWorkspaceContext } from "@/lib/auth/session";
 import { getProviderAdapter } from "@/lib/providers/registry";
@@ -79,10 +81,15 @@ export async function POST(request: NextRequest) {
       const mediaRows =
         mediaIds.length > 0
           ? await db
-              .select({ mimeType: mediaAssets.mimeType })
+              .select({ mimeType: mediaAssets.mimeType, url: mediaAssets.url })
               .from(mediaAssets)
               .where(inArray(mediaAssets.id, mediaIds))
           : [];
+      const [credential] = await db
+        .select({ encryptedAccessToken: oauthCredentials.encryptedAccessToken })
+        .from(oauthCredentials)
+        .where(eq(oauthCredentials.socialAccountId, acctRow.id))
+        .limit(1);
 
       const result = await adapter.publish(
         {
@@ -94,6 +101,9 @@ export async function POST(request: NextRequest) {
         {
           text: variantRow.customCopy ?? postRow.sharedCopy,
           mediaMimeTypes: mediaRows.map((m) => m.mimeType),
+          mediaUrls: mediaRows.map((m) => m.url),
+          instagramFormat: variantRow.instagramFormat as "post" | "reel" | "story" | undefined,
+          accessToken: credential?.encryptedAccessToken ? decryptSecret(credential.encryptedAccessToken) : undefined,
         },
         job.idempotencyKey
       );

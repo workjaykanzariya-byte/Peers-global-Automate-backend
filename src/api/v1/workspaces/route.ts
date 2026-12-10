@@ -1,11 +1,12 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import {
   organizations,
   workspaces,
   workspaceMembers,
+  workspaceSubscriptions,
   memberRoleAssignments,
   roles,
   sessions,
@@ -23,6 +24,7 @@ const createWorkspaceSchema = z.object({
   organizationId: z.string().uuid().optional(),
   organizationName: z.string().min(2).max(120).optional(),
   name: z.string().min(2).max(120),
+  startTrial: z.boolean().default(false),
   timezone: z.string().min(1).max(64).default("UTC"),
 });
 
@@ -52,7 +54,7 @@ export async function GET(request: NextRequest) {
       })
       .from(workspaceMembers)
       .innerJoin(workspaces, eq(workspaceMembers.workspaceId, workspaces.id))
-      .where(eq(workspaceMembers.userId, auth.userId));
+      .where(and(eq(workspaceMembers.userId, auth.userId), eq(workspaceMembers.status, "active")));
 
     return apiSuccess({ workspaces: rows }, requestId);
   } catch (err) {
@@ -68,70 +70,91 @@ export async function POST(request: NextRequest) {
     const body = await request.json();
     const input = createWorkspaceSchema.parse(body);
 
-    let organizationId = input.organizationId;
-    if (!organizationId) {
-      const orgName = input.organizationName?.trim() || `${input.name.trim()} Org`;
-      const [org] = await db
-        .insert(organizations)
+    const workspace = await db.transaction(async (tx) => {
+      let organizationId = input.organizationId;
+      if (organizationId) {
+        const [manager] = await tx.select({ id: workspaceMembers.id }).from(workspaceMembers)
+          .innerJoin(workspaces, eq(workspaces.id, workspaceMembers.workspaceId))
+          .innerJoin(memberRoleAssignments, eq(memberRoleAssignments.workspaceMemberId, workspaceMembers.id))
+          .innerJoin(roles, eq(roles.id, memberRoleAssignments.roleId))
+          .where(and(eq(workspaces.organizationId, organizationId), eq(workspaceMembers.userId, auth.userId),
+            eq(workspaceMembers.status, "active"), eq(roles.key, "owner"))).limit(1);
+        if (!manager) throw new ApiError(403, "FORBIDDEN", "Organization owner access is required.");
+      }
+      if (!organizationId) {
+        const orgName = input.organizationName?.trim() || `${input.name.trim()} Org`;
+        const [org] = await tx
+          .insert(organizations)
+          .values({
+            name: orgName,
+            slug: `${toSlug(orgName)}-${Date.now().toString(36)}`,
+          })
+          .returning();
+        organizationId = org.id;
+      }
+
+      const wsSlug = `${toSlug(input.name)}-${Date.now().toString(36)}`;
+      const [workspace] = await tx
+        .insert(workspaces)
         .values({
-          name: orgName,
-          slug: `${toSlug(orgName)}-${Date.now().toString(36)}`,
+          organizationId,
+          name: input.name.trim(),
+          slug: wsSlug,
+          timezone: input.timezone,
         })
         .returning();
-      organizationId = org.id;
-    }
 
-    const wsSlug = `${toSlug(input.name)}-${Date.now().toString(36)}`;
-    const [workspace] = await db
-      .insert(workspaces)
-      .values({
-        organizationId,
-        name: input.name.trim(),
-        slug: wsSlug,
-        timezone: input.timezone,
-      })
-      .returning();
+      if (input.startTrial) {
+        await tx.insert(workspaceSubscriptions).values({
+          workspaceId: workspace.id,
+          planKey: "trial",
+          status: "trialing",
+          trialEndsAt: new Date(workspace.createdAt.getTime() + 7 * 24 * 60 * 60 * 1000),
+        });
+      }
 
-    const [member] = await db
-      .insert(workspaceMembers)
-      .values({
+      const [member] = await tx
+        .insert(workspaceMembers)
+        .values({
+          workspaceId: workspace.id,
+          userId: auth.userId,
+          status: "active",
+        })
+        .returning();
+
+      const ownerRole = await tx
+        .select({ id: roles.id })
+        .from(roles)
+        .where(eq(roles.key, "owner"))
+        .limit(1);
+
+      if (ownerRole.length === 0) {
+        throw new ApiError(500, "INTERNAL_ERROR", "RBAC roles not initialized.");
+      }
+
+      await tx.insert(memberRoleAssignments).values({
         workspaceId: workspace.id,
-        userId: auth.userId,
-        status: "active",
-      })
-      .returning();
+        workspaceMemberId: member.id,
+        roleId: ownerRole[0].id,
+      });
 
-    const ownerRole = await db
-      .select({ id: roles.id })
-      .from(roles)
-      .where(eq(roles.key, "owner"))
-      .limit(1);
+      await tx
+        .update(sessions)
+        .set({ activeWorkspaceId: workspace.id })
+        .where(eq(sessions.id, auth.sessionId));
 
-    if (ownerRole.length === 0) {
-      throw new ApiError(500, "INTERNAL_ERROR", "RBAC roles not initialized.");
-    }
-
-    await db.insert(memberRoleAssignments).values({
-      workspaceId: workspace.id,
-      workspaceMemberId: member.id,
-      roleId: ownerRole[0].id,
-    });
-
-    await db
-      .update(sessions)
-      .set({ activeWorkspaceId: workspace.id })
-      .where(eq(sessions.id, auth.sessionId));
-
-    await recordAuditEvent(db, {
-      workspaceId: workspace.id,
-      organizationId,
-      actorUserId: auth.userId,
-      action: "workspace.created",
-      resourceType: "workspace",
-      resourceId: workspace.id,
-      metadata: { name: workspace.name, timezone: workspace.timezone },
-      requestId,
-      ipAddress: request.headers.get("x-forwarded-for"),
+      await recordAuditEvent(tx, {
+        workspaceId: workspace.id,
+        organizationId,
+        actorUserId: auth.userId,
+        action: "workspace.created",
+        resourceType: "workspace",
+        resourceId: workspace.id,
+        metadata: { name: workspace.name, timezone: workspace.timezone },
+        requestId,
+        ipAddress: request.headers.get("x-forwarded-for"),
+      });
+      return workspace;
     });
 
     return apiSuccess({ workspace }, requestId, 201);

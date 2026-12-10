@@ -19,7 +19,7 @@ export async function GET(request: NextRequest) {
 
     const items = await Promise.all(
       rows.map(async (p) => {
-        const targets = await db
+        const targetRows = await db
           .select({
             socialAccountId: socialAccounts.id,
             providerKey: socialAccounts.providerKey,
@@ -34,6 +34,17 @@ export async function GET(request: NextRequest) {
             eq(postVariants.socialAccountId, socialAccounts.id)
           )
           .where(eq(postVariants.postId, p.id));
+
+        const targets = await Promise.all(targetRows.map(async (target) => {
+          const mediaId = target.mediaAssetIds?.[0];
+          if (!mediaId) return { ...target, mediaUrl: null, mediaMimeType: null };
+          const [asset] = await db
+            .select({ url: mediaAssets.url, mimeType: mediaAssets.mimeType })
+            .from(mediaAssets)
+            .where(eq(mediaAssets.id, mediaId))
+            .limit(1);
+          return { ...target, mediaUrl: asset?.url ?? null, mediaMimeType: asset?.mimeType ?? null };
+        }));
 
         const firstMediaId = targets.find(
           (t) => Array.isArray(t.mediaAssetIds) && t.mediaAssetIds.length > 0

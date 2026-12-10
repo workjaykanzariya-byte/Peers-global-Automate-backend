@@ -1,3 +1,4 @@
+import { checkSocialLimit, lockSocialWorkspace } from "@/lib/auth/social-limit";
 import { NextRequest } from "next/server";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
@@ -70,98 +71,103 @@ export async function POST(request: NextRequest) {
     const displayName = user?.name || parsed.data.email;
     const handle = user?.email || parsed.data.email;
 
-    const existing = await db
-      .select({ id: socialAccounts.id })
-      .from(socialAccounts)
-      .where(
-        and(
-          eq(socialAccounts.workspaceId, ctx.workspaceId),
-          eq(socialAccounts.providerKey, "unity_app"),
-          eq(socialAccounts.externalAccountId, externalAccountId)
+    const accountId = await db.transaction(async (tx) => {
+      await lockSocialWorkspace(tx, ctx.workspaceId);
+      const existing = await tx
+        .select({ id: socialAccounts.id })
+        .from(socialAccounts)
+        .where(
+          and(
+            eq(socialAccounts.workspaceId, ctx.workspaceId),
+            eq(socialAccounts.providerKey, "unity_app"),
+            eq(socialAccounts.externalAccountId, externalAccountId)
+          )
         )
-      )
-      .limit(1);
+        .limit(1);
 
-    let accountId: string;
-    if (existing.length > 0) {
-      accountId = existing[0].id;
-      await db
-        .update(socialAccounts)
-        .set({
-          displayName,
-          handle,
-          avatarUrl: user?.avatar_url ?? null,
-          updatedAt: new Date(),
-        })
-        .where(eq(socialAccounts.id, accountId));
-    } else {
-      const inserted = await db
-        .insert(socialAccounts)
-        .values({
+      let accountId: string;
+      if (existing.length > 0) {
+        accountId = existing[0].id;
+        await tx
+          .update(socialAccounts)
+          .set({
+            displayName,
+            handle,
+            avatarUrl: user?.avatar_url ?? null,
+            updatedAt: new Date(),
+          })
+          .where(eq(socialAccounts.id, accountId));
+      } else {
+        await checkSocialLimit(tx, ctx.workspaceId);
+        const inserted = await tx
+          .insert(socialAccounts)
+          .values({
+            workspaceId: ctx.workspaceId,
+            providerKey: "unity_app",
+            externalAccountId,
+            displayName,
+            handle,
+            avatarUrl: user?.avatar_url ?? null,
+            accountType: "unity_app_user",
+          })
+          .returning({ id: socialAccounts.id });
+        accountId = inserted[0].id;
+      }
+
+      const encryptedAccessToken = encryptSecret(accessToken);
+      const existingCred = await tx
+        .select({ id: oauthCredentials.id })
+        .from(oauthCredentials)
+        .where(eq(oauthCredentials.socialAccountId, accountId))
+        .limit(1);
+
+      if (existingCred.length > 0) {
+        await tx
+          .update(oauthCredentials)
+          .set({
+            encryptedAccessToken,
+            updatedAt: new Date(),
+          })
+          .where(eq(oauthCredentials.id, existingCred[0].id));
+      } else {
+        await tx.insert(oauthCredentials).values({
           workspaceId: ctx.workspaceId,
-          providerKey: "unity_app",
-          externalAccountId,
-          displayName,
-          handle,
-          avatarUrl: user?.avatar_url ?? null,
-          accountType: "unity_app_user",
-        })
-        .returning({ id: socialAccounts.id });
-      accountId = inserted[0].id;
-    }
-
-    const encryptedAccessToken = encryptSecret(accessToken);
-    const existingCred = await db
-      .select({ id: oauthCredentials.id })
-      .from(oauthCredentials)
-      .where(eq(oauthCredentials.socialAccountId, accountId))
-      .limit(1);
-
-    if (existingCred.length > 0) {
-      await db
-        .update(oauthCredentials)
-        .set({
+          socialAccountId: accountId,
           encryptedAccessToken,
-          updatedAt: new Date(),
-        })
-        .where(eq(oauthCredentials.id, existingCred[0].id));
-    } else {
-      await db.insert(oauthCredentials).values({
+        });
+      }
+
+      const existingCap = await tx
+        .select({ id: accountCapabilities.id })
+        .from(accountCapabilities)
+        .where(eq(accountCapabilities.socialAccountId, accountId))
+        .limit(1);
+
+      if (existingCap.length === 0) {
+        await tx.insert(accountCapabilities).values({
+          workspaceId: ctx.workspaceId,
+          socialAccountId: accountId,
+          canPublish: true,
+          canSchedule: true,
+          canInbox: false,
+          canAnalytics: false,
+          canListening: false,
+          maxTextLength: 5000,
+          supportedMediaTypes: ["image/jpeg", "image/png", "video/mp4"],
+          isSandbox: false,
+        });
+      }
+
+      await recordAuditEvent(tx, {
         workspaceId: ctx.workspaceId,
-        socialAccountId: accountId,
-        encryptedAccessToken,
+        actorUserId: ctx.userId,
+        action: "social_account.connected",
+        resourceType: "social_account",
+        resourceId: accountId,
+        requestId,
+        metadata: { providerKey: "unity_app", handle },
       });
-    }
-
-    const existingCap = await db
-      .select({ id: accountCapabilities.id })
-      .from(accountCapabilities)
-      .where(eq(accountCapabilities.socialAccountId, accountId))
-      .limit(1);
-
-    if (existingCap.length === 0) {
-      await db.insert(accountCapabilities).values({
-        workspaceId: ctx.workspaceId,
-        socialAccountId: accountId,
-        canPublish: true,
-        canSchedule: true,
-        canInbox: false,
-        canAnalytics: false,
-        canListening: false,
-        maxTextLength: 5000,
-        supportedMediaTypes: ["image/jpeg", "image/png", "video/mp4"],
-        isSandbox: false,
-      });
-    }
-
-    await recordAuditEvent(db, {
-      workspaceId: ctx.workspaceId,
-      actorUserId: ctx.userId,
-      action: "social_account.connected",
-      resourceType: "social_account",
-      resourceId: accountId,
-      requestId,
-      metadata: { providerKey: "unity_app", handle },
+      return accountId;
     });
 
     return apiSuccess({ accountId, displayName, handle }, requestId);

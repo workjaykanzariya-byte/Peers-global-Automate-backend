@@ -5,6 +5,7 @@ import { InstagramAdapter } from "./instagram";
 import { MetaFacebookAdapter } from "./meta_facebook";
 import { LinkedInAdapter } from "./linkedin";
 import { UnityAppAdapter } from "./unity_app";
+import { XAdapter } from "./x";
 import { SocialProviderAdapter } from "./types";
 
 export interface ProviderCatalogEntry {
@@ -12,21 +13,19 @@ export interface ProviderCatalogEntry {
   name: string;
   isSandbox: boolean;
   configured: boolean;
+  adapterAvailable?: boolean;
+  supportedActions?: {
+    oauth: boolean;
+    publish: boolean;
+    reply: boolean;
+    metrics: boolean;
+  };
   requiredEnvVars: string[];
   potentialCoverage: string[];
   docsUrl: string;
 }
 
 export const PROVIDER_CATALOG: ProviderCatalogEntry[] = [
-  {
-    key: "sandbox_social",
-    name: "Sandbox Social (Dev / Test)",
-    isSandbox: true,
-    configured: process.env.ENABLE_SANDBOX_PROVIDER !== "false",
-    requiredEnvVars: [],
-    potentialCoverage: ["Publishing (sandbox)", "Scheduling (sandbox)"],
-    docsUrl: "",
-  },
   {
     key: "meta_facebook",
     name: "Meta / Facebook Pages",
@@ -70,15 +69,15 @@ export const PROVIDER_CATALOG: ProviderCatalogEntry[] = [
     docsUrl: "https://developer.x.com/en/docs",
   },
   {
-    key: "tiktok",
-    name: "TikTok",
+    key: "pinterest",
+    name: "Pinterest",
     isSandbox: false,
     configured: Boolean(
-      process.env.TIKTOK_CLIENT_KEY && process.env.TIKTOK_CLIENT_SECRET
+      process.env.PINTEREST_CLIENT_ID && process.env.PINTEREST_CLIENT_SECRET
     ),
-    requiredEnvVars: ["TIKTOK_CLIENT_KEY", "TIKTOK_CLIENT_SECRET"],
-    potentialCoverage: ["Content Posting API"],
-    docsUrl: "https://developers.tiktok.com/",
+    requiredEnvVars: ["PINTEREST_CLIENT_ID", "PINTEREST_CLIENT_SECRET"],
+    potentialCoverage: ["Boards", "Pins", "Scheduling"],
+    docsUrl: "https://developers.pinterest.com/",
   },
   {
     key: "youtube",
@@ -90,17 +89,6 @@ export const PROVIDER_CATALOG: ProviderCatalogEntry[] = [
     requiredEnvVars: ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"],
     potentialCoverage: ["Video upload", "Comments", "Channel analytics"],
     docsUrl: "https://developers.google.com/youtube/v3",
-  },
-  {
-    key: "bluesky",
-    name: "Bluesky (AT Protocol)",
-    isSandbox: false,
-    configured: Boolean(
-      process.env.BLUESKY_HANDLE && process.env.BLUESKY_APP_PASSWORD
-    ),
-    requiredEnvVars: ["BLUESKY_HANDLE", "BLUESKY_APP_PASSWORD"],
-    potentialCoverage: ["AT Protocol posting", "Public interactions"],
-    docsUrl: "https://atproto.com/",
   },
   {
     key: "unity_app",
@@ -123,6 +111,7 @@ const ADAPTERS: Record<string, SocialProviderAdapter> = {
   instagram: new InstagramAdapter(),
   meta_facebook: new MetaFacebookAdapter(),
   linkedin: new LinkedInAdapter(),
+  x: new XAdapter(),
   unity_app: new UnityAppAdapter(),
 };
 
@@ -135,5 +124,22 @@ export function getProviderAdapter(
 export function getProviderCatalogEntry(
   providerKey: string
 ): ProviderCatalogEntry | null {
-  return PROVIDER_CATALOG.find((p) => p.key === providerKey) ?? null;
+  const entry = PROVIDER_CATALOG.find((p) => p.key === providerKey);
+  if (!entry) return null;
+  const adapter = ADAPTERS[entry.key] ?? null;
+  return {
+    ...entry,
+    adapterAvailable: Boolean(adapter),
+    configured: Boolean(adapter) && entry.configured,
+    supportedActions: {
+      oauth: Boolean(adapter),
+      publish: Boolean(adapter?.publish),
+      reply: Boolean(adapter?.sendReply),
+      metrics: Boolean(adapter?.fetchMetrics),
+    },
+  };
+}
+
+export function listProviderCatalog(): ProviderCatalogEntry[] {
+  return PROVIDER_CATALOG.map((entry) => getProviderCatalogEntry(entry.key)!);
 }

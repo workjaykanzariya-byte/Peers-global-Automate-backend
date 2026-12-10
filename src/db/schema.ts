@@ -413,6 +413,7 @@ export const postVariants = pgTable(
       .references(() => socialAccounts.id, { onDelete: "cascade" }),
     customCopy: text("custom_copy"),
     mediaAssetIds: jsonb("media_asset_ids").$type<string[]>().default([]).notNull(),
+    instagramFormat: text("instagram_format"),
     targetStatus: text("target_status").default("DRAFT").notNull(),
     externalPostId: text("external_post_id"),
     lastError: text("last_error"),
@@ -662,6 +663,8 @@ export const workspaceSubscriptions = pgTable(
     status: text("status").default("active").notNull(),
     maxSocialAccounts: integer("max_social_accounts").default(5).notNull(),
     maxMembers: integer("max_members").default(3).notNull(),
+    trialEndsAt: timestamp("trial_ends_at", { withTimezone: true }),
+    paidUntil: timestamp("paid_until", { withTimezone: true }),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [uniqueIndex("workspace_subscriptions_ws_idx").on(table.workspaceId)]

@@ -42,6 +42,7 @@ export async function POST(
         variantId: postVariants.id,
         customCopy: postVariants.customCopy,
         mediaAssetIds: postVariants.mediaAssetIds,
+        instagramFormat: postVariants.instagramFormat,
         socialAccountId: socialAccounts.id,
         providerKey: socialAccounts.providerKey,
         externalAccountId: socialAccounts.externalAccountId,
@@ -72,7 +73,7 @@ export async function POST(
         const mediaRows =
           mediaIds.length > 0
             ? await db
-                .select({ mimeType: mediaAssets.mimeType })
+                .select({ mimeType: mediaAssets.mimeType, url: mediaAssets.url })
                 .from(mediaAssets)
                 .where(
                   and(
@@ -93,6 +94,8 @@ export async function POST(
           {
             text,
             mediaMimeTypes: mediaRows.map((m) => m.mimeType),
+            mediaUrls: mediaRows.map((m) => m.url),
+            instagramFormat: v.instagramFormat as "post" | "reel" | "story" | undefined,
           }
         );
 

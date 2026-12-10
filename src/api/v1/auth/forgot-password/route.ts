@@ -1,3 +1,4 @@
+import { sendPasswordReset } from "@/lib/invitation-email";
 import { NextRequest } from "next/server";
 import { z } from "zod";
 import { eq } from "drizzle-orm";
@@ -34,6 +35,7 @@ export async function POST(request: NextRequest) {
         expiresAt: new Date(Date.now() + 30 * 60 * 1000),
       });
 
+      const delivery = await sendPasswordReset(email, rawToken, requestId);
       await recordAuditEvent(db, {
         actorUserId: userRows[0].id,
         action: "auth.password_reset_requested",

@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import { z } from "zod";
 import { and, eq } from "drizzle-orm";
 import { getDb } from "@/db";
-import { conversations, inboxMessages } from "@/db/schema";
+import { conversations, inboxMessages, oauthCredentials } from "@/db/schema";
 import {
   ApiError,
   apiError,
@@ -10,6 +10,7 @@ import {
   createRequestId,
 } from "@/lib/api/response";
 import { requireWorkspaceContext } from "@/lib/auth/session";
+import { decryptSecret } from "@/lib/security/crypto";
 import { getProviderAdapter } from "@/lib/providers/registry";
 import { recordAuditEvent } from "@/lib/audit";
 
@@ -50,12 +51,25 @@ export async function POST(
       );
     }
 
+    let accessToken: string | undefined;
+    if (conv.socialAccountId) {
+      const credRows = await db
+        .select({ encryptedAccessToken: oauthCredentials.encryptedAccessToken })
+        .from(oauthCredentials)
+        .where(eq(oauthCredentials.socialAccountId, conv.socialAccountId))
+        .limit(1);
+      if (credRows.length > 0) {
+        accessToken = decryptSecret(credRows[0].encryptedAccessToken);
+      }
+    }
+
     const idempotencyKey =
       request.headers.get("idempotency-key") || `reply_${id}_${requestId}`;
     const result = await adapter.sendReply(
       conv.externalThreadId,
       input.body,
-      idempotencyKey
+      idempotencyKey,
+      accessToken
     );
 
     if (result.status !== "SENT") {

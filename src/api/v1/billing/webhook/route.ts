@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { activatePayment, checkSignature } from "@/lib/razorpay";
 import { NextRequest } from "next/server";
 import { z } from "zod";
 import { eq } from "drizzle-orm";
@@ -29,6 +30,16 @@ const PLAN_LIMITS: Record<
 export async function POST(request: NextRequest) {
   const requestId = createRequestId();
   try {
+    const signature = request.headers.get("x-razorpay-signature");
+    if (signature) {
+      const raw = await request.text();
+      checkSignature(raw, signature, process.env.RAZORPAY_WEBHOOK_SECRET);
+      const event = JSON.parse(raw);
+      if (event.event !== "payment.captured" && event.event !== "order.paid") {
+        return apiSuccess({ ignored: true }, requestId);
+      }
+      return apiSuccess(await activatePayment(event.payload?.payment?.entity), requestId);
+    }
     const secret = process.env.STRIPE_WEBHOOK_SECRET;
     if (!secret) {
       throw new ApiError(

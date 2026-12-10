@@ -270,6 +270,7 @@ CREATE TABLE IF NOT EXISTS post_variants (
   UNIQUE (post_id, social_account_id)
 );
 CREATE INDEX IF NOT EXISTS post_variants_ws_idx ON post_variants(workspace_id);
+ALTER TABLE post_variants ADD COLUMN IF NOT EXISTS instagram_format TEXT;
 
 CREATE TABLE IF NOT EXISTS publish_jobs (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -419,6 +420,10 @@ CREATE TABLE IF NOT EXISTS workspace_subscriptions (
   max_members INTEGER NOT NULL DEFAULT 3,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE workspace_subscriptions ADD COLUMN IF NOT EXISTS trial_ends_at TIMESTAMPTZ;
+${fs.readFileSync(path.join(__dirname, "../membership-plans.sql"), "utf8")}
+${fs.readFileSync(path.join(__dirname, "../billing.sql"), "utf8")}
 
 ALTER TABLE advocacy_items ENABLE ROW LEVEL SECURITY;
 ALTER TABLE webhook_endpoints ENABLE ROW LEVEL SECURITY;

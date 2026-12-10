@@ -1,12 +1,15 @@
+import { ApiError } from "@/lib/api/response";
 import {
   AuthorizationUrl,
   CapabilitySet,
   CredentialResult,
   ExternalAccount,
+  MetricPage,
   OAuthCallbackParams,
   OAuthContext,
   PostPayload,
   PublishResult,
+  SendResult,
   SocialProviderAdapter,
   ValidationResult,
 } from "./types";
@@ -27,6 +30,36 @@ function getMetaCredentials() {
     throw new Error("META_APP_ID and META_APP_SECRET must be configured.");
   }
   return { appId, appSecret };
+}
+
+async function fetchFacebookOAuth(
+  url: URL,
+  step: string,
+  attempts = 1,
+  timeoutMs = 8000
+): Promise<Response> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await fetch(url.toString(), { signal: AbortSignal.timeout(timeoutMs) });
+    } catch (error) {
+      if (attempt >= attempts) {
+        const cause = error instanceof Error ? error.cause : undefined;
+        const code = (cause as { code?: unknown } | undefined)?.code;
+        let detail = "";
+        if (error instanceof Error && error.name === "TimeoutError") {
+          detail = ` (timed out after ${timeoutMs / 1000} seconds)`;
+        } else if (typeof code === "string" && /^[A-Z0-9_]+$/.test(code)) {
+          detail = ` (${code})`;
+        }
+        throw new ApiError(
+          502,
+          "VALIDATION_ERROR",
+          `Could not reach Meta while ${step}${detail}. Start a new Facebook connection to retry.`
+        );
+      }
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    }
+  }
 }
 
 export class MetaFacebookAdapter implements SocialProviderAdapter {
@@ -54,10 +87,13 @@ export class MetaFacebookAdapter implements SocialProviderAdapter {
       redirect_uri: redirectUri,
       state: ctx.state,
       response_type: "code",
-      scope: FACEBOOK_SCOPES.join(","),
     });
     if (process.env.FACEBOOK_CONFIG_ID) {
       params.set("config_id", process.env.FACEBOOK_CONFIG_ID);
+      params.set("override_default_response_type", "true");
+    } else {
+      params.set("scope", FACEBOOK_SCOPES.join(","));
+      params.set("auth_type", "rerequest");
     }
 
     return {
@@ -79,7 +115,12 @@ export class MetaFacebookAdapter implements SocialProviderAdapter {
     tokenUrl.searchParams.set("redirect_uri", redirectUri);
     tokenUrl.searchParams.set("code", params.code);
 
-    const res = await fetch(tokenUrl.toString());
+    const res = await fetchFacebookOAuth(
+      tokenUrl,
+      "exchanging the authorization code",
+      1,
+      25000
+    );
     const data = (await res.json()) as {
       access_token?: string;
       expires_in?: number;
@@ -87,6 +128,11 @@ export class MetaFacebookAdapter implements SocialProviderAdapter {
     };
 
     if (!res.ok || !data.access_token) {
+      console.error("[Facebook OAuth] Token exchange failed:", {
+        status: res.status,
+        error: data.error?.message ?? "Unknown error",
+        redirectUri,
+      });
       throw new Error(
         data.error?.message ?? "Failed to exchange Meta OAuth code."
       );
@@ -98,14 +144,15 @@ export class MetaFacebookAdapter implements SocialProviderAdapter {
     llUrl.searchParams.set("client_secret", appSecret);
     llUrl.searchParams.set("fb_exchange_token", data.access_token);
 
-    const llRes = await fetch(llUrl.toString());
-    const llData = (await llRes.json()) as {
+    const llData = await fetchFacebookOAuth(llUrl, "extending the Facebook token")
+      .then((response) => response.ok ? response.json() : undefined)
+      .catch(() => undefined) as {
       access_token?: string;
       expires_in?: number;
-    };
+    } | undefined;
 
-    const finalToken = llData.access_token ?? data.access_token;
-    const expiresIn = llData.expires_in ?? data.expires_in;
+    const finalToken = llData?.access_token ?? data.access_token;
+    const expiresIn = llData?.access_token ? llData.expires_in : data.expires_in;
 
     return {
       accessToken: finalToken,
@@ -146,6 +193,97 @@ export class MetaFacebookAdapter implements SocialProviderAdapter {
     };
   }
 
+  async sendReply(
+    conversationId: string,
+    message: string,
+    _idempotencyKey: string,
+    accessToken?: string
+  ): Promise<SendResult> {
+    if (!accessToken) {
+      return {
+        status: "FAILED",
+        errorMessage: "Facebook access token is missing for this account.",
+      };
+    }
+
+    const url = new URL(`${META_GRAPH_BASE}/${conversationId}/comments`);
+    url.searchParams.set("access_token", accessToken);
+    const res = await fetch(url.toString(), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message }),
+    });
+
+    const data = (await res.json()) as {
+      id?: string;
+      error?: { message?: string };
+    };
+
+    if (!res.ok || !data.id) {
+      return {
+        status: "FAILED",
+        errorMessage:
+          data.error?.message || "Failed to send Facebook comment reply.",
+      };
+    }
+
+    return {
+      status: "SENT",
+      externalMessageId: data.id,
+    };
+  }
+
+  async fetchMetrics(
+    account: ExternalAccount,
+    range: { from: string; to: string },
+    _cursor?: string,
+    accessToken?: string
+  ): Promise<MetricPage> {
+    if (!accessToken) {
+      return { status: "NOT_SUPPORTED", items: [] };
+    }
+
+    const url = new URL(
+      `${META_GRAPH_BASE}/${account.externalAccountId}/insights`
+    );
+    url.searchParams.set(
+      "metric",
+      "page_impressions,page_post_engagements,page_fans"
+    );
+    url.searchParams.set("period", "day");
+    url.searchParams.set("since", range.from);
+    url.searchParams.set("until", range.to);
+    url.searchParams.set("access_token", accessToken);
+
+    const res = await fetch(url.toString());
+    const data = (await res.json()) as {
+      data?: Array<{
+        name: string;
+        period: string;
+        values?: Array<{ value: number; end_time: string }>;
+      }>;
+      error?: { message?: string };
+    };
+
+    if (!res.ok || !data.data) {
+      throw new Error(
+        data.error?.message || "Failed to fetch Facebook Page insights."
+      );
+    }
+
+    const collectedAt = new Date().toISOString();
+    const items = data.data.map((m) => ({
+      source: "meta_facebook",
+      accountId: account.externalAccountId,
+      metric: m.name,
+      period: m.period,
+      values: m.values ?? [],
+      collectedAt,
+    }));
+
+    return { status: "OK", items };
+  }
+
   async listEligibleAccounts(
     credential: CredentialResult
   ): Promise<ExternalAccount[]> {
@@ -153,29 +291,70 @@ export class MetaFacebookAdapter implements SocialProviderAdapter {
     url.searchParams.set("fields", "id,name,picture{url}");
     url.searchParams.set("access_token", credential.accessToken);
 
-    const res = await fetch(url.toString());
-    const data = (await res.json()) as {
-      data?: Array<{
-        id: string;
-        name: string;
-        picture?: { data?: { url?: string } };
-      }>;
-      error?: { message?: string };
-    };
+    const accounts: ExternalAccount[] = [];
+    const seenCursors = new Set<string>();
+    while (true) {
+      const res = await fetchFacebookOAuth(url, "listing Facebook Pages", 2);
+      const data = (await res.json()) as {
+        data?: Array<{
+          id: string;
+          name: string;
+          picture?: { data?: { url?: string } };
+        }>;
+        paging?: { next?: string; cursors?: { after?: string } };
+        error?: { message?: string };
+      };
 
-    if (!res.ok) {
-      throw new Error(
-        data.error?.message ?? "Failed to list Facebook Pages."
+      if (!res.ok || data.error || !Array.isArray(data.data)) {
+        throw new Error("Meta could not list Facebook Pages for this connection.");
+      }
+
+      accounts.push(
+        ...data.data.map((page): ExternalAccount => ({
+          externalAccountId: page.id,
+          displayName: page.name,
+          handle: page.id,
+          avatarUrl: page.picture?.data?.url,
+          accountType: "facebook_page",
+        }))
       );
+
+      if (!data.paging?.next) break;
+      const cursor = data.paging.cursors?.after;
+      if (!cursor || seenCursors.has(cursor)) {
+        throw new Error("Meta returned an invalid Facebook Page pagination cursor.");
+      }
+      seenCursors.add(cursor);
+      url.searchParams.set("after", cursor);
     }
 
-    return (data.data ?? []).map((page) => ({
-      externalAccountId: page.id,
-      displayName: page.name,
-      handle: page.id,
-      avatarUrl: page.picture?.data?.url,
-      accountType: "facebook_page",
-    }));
+    if (accounts.length > 0) return accounts;
+
+    const permissionsUrl = new URL(`${META_GRAPH_BASE}/me/permissions`);
+    const permissions = await fetch(permissionsUrl.toString(), {
+      headers: { Authorization: `Bearer ${credential.accessToken}` },
+    }).then(async (res) => {
+      if (!res.ok) return undefined;
+      const body = (await res.json()) as {
+        data?: Array<{ permission: string; status: string }>;
+      };
+      return Array.isArray(body.data) ? body.data : undefined;
+    }).catch(() => undefined);
+
+    if (permissions && !permissions.some(
+      (entry) => entry.permission === "pages_show_list" && entry.status === "granted"
+    )) {
+      const remedy = process.env.FACEBOOK_CONFIG_ID
+        ? "Enable pages_show_list in the Facebook Login for Business configuration and grant it when reconnecting."
+        : "Grant access to your Facebook Pages when reconnecting.";
+      throw new ApiError(422, "VALIDATION_ERROR", `Facebook did not grant pages_show_list. ${remedy}`);
+    }
+
+    throw new ApiError(
+      422,
+      "VALIDATION_ERROR",
+      "Meta returned no Facebook Pages. Reconnect with a Facebook profile that has access to the Page and select that Page during authorization."
+    );
   }
 
   async validatePost(

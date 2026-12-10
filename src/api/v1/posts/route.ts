@@ -23,6 +23,7 @@ const createPostSchema = z.object({
         socialAccountId: z.string().uuid(),
         customCopy: z.string().max(5000).optional(),
         mediaAssetIds: z.array(z.string().uuid()).default([]),
+        instagramFormat: z.enum(["post", "reel", "story"]).optional(),
       })
     )
     .min(1),
@@ -48,6 +49,7 @@ export async function GET(request: NextRequest) {
             socialAccountId: postVariants.socialAccountId,
             customCopy: postVariants.customCopy,
             mediaAssetIds: postVariants.mediaAssetIds,
+            instagramFormat: postVariants.instagramFormat,
             targetStatus: postVariants.targetStatus,
             externalPostId: postVariants.externalPostId,
             lastError: postVariants.lastError,
@@ -82,7 +84,7 @@ export async function POST(request: NextRequest) {
 
     const accountIds = input.variants.map((v) => v.socialAccountId);
     const validAccounts = await db
-      .select({ id: socialAccounts.id })
+      .select({ id: socialAccounts.id, providerKey: socialAccounts.providerKey })
       .from(socialAccounts)
       .where(
         and(
@@ -97,6 +99,11 @@ export async function POST(request: NextRequest) {
         "VALIDATION_ERROR",
         "One or more selected social accounts do not belong to this workspace."
       );
+    }
+    for (const variant of input.variants) {
+      if (variant.instagramFormat && validAccounts.find((account) => account.id === variant.socialAccountId)?.providerKey !== "instagram") {
+        throw new ApiError(422, "VALIDATION_ERROR", "Instagram format can only be set for Instagram accounts.");
+      }
     }
 
     const [createdPost] = await db
@@ -122,6 +129,7 @@ export async function POST(request: NextRequest) {
           socialAccountId: v.socialAccountId,
           customCopy: v.customCopy ?? null,
           mediaAssetIds: v.mediaAssetIds,
+          instagramFormat: v.instagramFormat ?? null,
           targetStatus: "DRAFT",
         })
         .returning();

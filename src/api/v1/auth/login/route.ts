@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { users, workspaceMembers } from "@/db/schema";
 import {
@@ -54,7 +54,7 @@ export async function POST(request: NextRequest) {
     const memberships = await db
       .select({ workspaceId: workspaceMembers.workspaceId })
       .from(workspaceMembers)
-      .where(eq(workspaceMembers.userId, user.id))
+      .where(and(eq(workspaceMembers.userId, user.id), eq(workspaceMembers.status, "active")))
       .limit(1);
 
     const defaultWorkspaceId = memberships[0]?.workspaceId ?? null;

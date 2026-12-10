@@ -47,6 +47,7 @@ export interface ExternalAccount {
 
 export interface PostPayload {
   text: string;
+  instagramFormat?: "post" | "reel" | "story";
   mediaMimeTypes: string[];
   mediaUrls?: string[];
   accessToken?: string;
@@ -109,12 +110,14 @@ export interface SocialProviderAdapter {
   fetchMetrics?(
     account: ExternalAccount,
     range: { from: string; to: string },
-    cursor?: string
+    cursor?: string,
+    accessToken?: string
   ): Promise<MetricPage>;
   ingestWebhook?(request: Request): Promise<NormalizedEvent>;
   sendReply?(
     conversationId: string,
     message: string,
-    idempotencyKey: string
+    idempotencyKey: string,
+    accessToken?: string
   ): Promise<SendResult>;
 }

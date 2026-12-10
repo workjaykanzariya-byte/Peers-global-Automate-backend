@@ -15,7 +15,7 @@ export interface AuditEventInput {
 }
 
 export async function recordAuditEvent(
-  db: AppDatabase,
+  db: Pick<AppDatabase, "insert">,
   input: AuditEventInput
 ): Promise<void> {
   const sanitizedMetadata = redactSecrets(input.metadata ?? {});

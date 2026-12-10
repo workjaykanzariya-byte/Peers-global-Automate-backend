@@ -80,15 +80,20 @@ export class InstagramAdapter implements SocialProviderAdapter {
 
   async beginOAuth(ctx: OAuthContext): Promise<AuthorizationUrl> {
     const { appId } = getMetaCredentials();
+    const redirectUri = process.env.INSTAGRAM_REDIRECT_URI || ctx.redirectUri;
+    const configId =
+      process.env.INSTAGRAM_CONFIG_ID || process.env.META_CONFIG_ID;
     const params = new URLSearchParams({
       client_id: appId,
-      redirect_uri: ctx.redirectUri,
+      redirect_uri: redirectUri,
       state: ctx.state,
       response_type: "code",
-      scope: INSTAGRAM_SCOPES.join(","),
     });
-    if (process.env.META_CONFIG_ID) {
-      params.set("config_id", process.env.META_CONFIG_ID);
+    if (configId) {
+      params.set("config_id", configId);
+      params.set("override_default_response_type", "true");
+    } else {
+      params.set("scope", INSTAGRAM_SCOPES.join(","));
     }
 
     return {
@@ -102,11 +107,13 @@ export class InstagramAdapter implements SocialProviderAdapter {
     params: OAuthCallbackParams
   ): Promise<CredentialResult> {
     const { appId, appSecret } = getMetaCredentials();
+    const redirectUri =
+      process.env.INSTAGRAM_REDIRECT_URI || params.redirectUri;
 
     const tokenUrl = new URL(`${META_GRAPH_BASE}/oauth/access_token`);
     tokenUrl.searchParams.set("client_id", appId);
     tokenUrl.searchParams.set("client_secret", appSecret);
-    tokenUrl.searchParams.set("redirect_uri", params.redirectUri);
+    tokenUrl.searchParams.set("redirect_uri", redirectUri);
     tokenUrl.searchParams.set("code", params.code);
 
     const res = await fetchWithRetry(tokenUrl.toString());
@@ -117,6 +124,11 @@ export class InstagramAdapter implements SocialProviderAdapter {
     };
 
     if (!res.ok || !data.access_token) {
+      console.error("[Instagram OAuth] Token exchange failed:", {
+        status: res.status,
+        error: data.error?.message ?? "Unknown error",
+        redirectUri,
+      });
       throw new Error(
         data.error?.message ?? "Failed to exchange Meta OAuth code."
       );
@@ -245,6 +257,19 @@ export class InstagramAdapter implements SocialProviderAdapter {
     if (!payload.mediaUrls || payload.mediaUrls.length === 0) {
       errors.push("Instagram posts require at least one image or video.");
     }
+    if (payload.mediaUrls && payload.mediaUrls.length > 1) {
+      errors.push("This Instagram publisher supports one image or video per post.");
+    }
+    const isVideo = payload.mediaMimeTypes[0]?.startsWith("video/");
+    if (payload.instagramFormat === "reel" && !isVideo) {
+      errors.push("Instagram Reels require a video.");
+    }
+    if (payload.instagramFormat === "story" && !isVideo) {
+      errors.push("Instagram Stories require a video.");
+    }
+    if (payload.instagramFormat === "post" && isVideo) {
+      errors.push("Select Reel for an Instagram video.");
+    }
     return { valid: errors.length === 0, errors };
   }
 
@@ -263,7 +288,12 @@ export class InstagramAdapter implements SocialProviderAdapter {
       };
     }
 
-    const mediaUrl = payload.mediaUrls?.[0];
+    const mediaPath = payload.mediaUrls?.[0];
+    const publicAppUrl = process.env.NEXT_PUBLIC_APP_URL;
+    const mediaUrl =
+      mediaPath?.startsWith("/uploads/") && publicAppUrl
+        ? new URL(mediaPath, publicAppUrl).href
+        : mediaPath;
     if (!mediaUrl || !/^https?:\/\//i.test(mediaUrl)) {
       return {
         status: "FAILED",
@@ -275,12 +305,18 @@ export class InstagramAdapter implements SocialProviderAdapter {
     }
 
     const isVideo = payload.mediaMimeTypes[0]?.startsWith("video/");
+    const format = payload.instagramFormat ?? (isVideo ? "reel" : "post");
+    const validation = await this.validatePost(account, { ...payload, instagramFormat: format });
+    if (!validation.valid) {
+      return { status: "FAILED", errorCode: "INVALID_INSTAGRAM_FORMAT", errorMessage: validation.errors.join(" "), retryable: false };
+    }
     const containerParams = new URLSearchParams({
-      caption: payload.text,
       access_token: token,
     });
+    if (format !== "story") containerParams.set("caption", payload.text);
+    if (format === "story") containerParams.set("media_type", "STORIES");
     if (isVideo) {
-      containerParams.set("media_type", "REELS");
+      if (format === "reel") containerParams.set("media_type", "REELS");
       containerParams.set("video_url", mediaUrl);
     } else {
       containerParams.set("image_url", mediaUrl);
@@ -307,6 +343,52 @@ export class InstagramAdapter implements SocialProviderAdapter {
           "Failed to create Instagram media container.",
         retryable: true,
       };
+    }
+
+    if (isVideo) {
+      let ready = false;
+      for (let attempt = 0; attempt < 12; attempt++) {
+        if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 5000));
+        const statusUrl = new URL(`${META_GRAPH_BASE}/${containerData.id}`);
+        statusUrl.search = new URLSearchParams({
+          fields: "status_code,status",
+          access_token: token,
+        }).toString();
+        const statusRes = await fetchWithRetry(statusUrl.toString());
+        const statusData = (await statusRes.json()) as {
+          status_code?: string;
+          status?: string;
+          error?: { message?: string };
+        };
+        if (!statusRes.ok) {
+          return {
+            status: "FAILED",
+            errorCode: "INSTAGRAM_CONTAINER_STATUS_FAILED",
+            errorMessage: statusData.error?.message ?? "Could not check Instagram video processing.",
+            retryable: true,
+          };
+        }
+        if (statusData.status_code === "FINISHED") {
+          ready = true;
+          break;
+        }
+        if (statusData.status_code === "ERROR" || statusData.status_code === "EXPIRED") {
+          return {
+            status: "FAILED",
+            errorCode: "INSTAGRAM_VIDEO_PROCESSING_FAILED",
+            errorMessage: statusData.status ?? "Instagram could not process the video. Check its format and public URL.",
+            retryable: false,
+          };
+        }
+      }
+      if (!ready) {
+        return {
+          status: "FAILED",
+          errorCode: "INSTAGRAM_VIDEO_PROCESSING_PENDING",
+          errorMessage: "Instagram is still processing the video. Wait a minute, then try posting again.",
+          retryable: true,
+        };
+      }
     }
 
     const publishParams = new URLSearchParams({

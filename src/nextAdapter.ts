@@ -41,11 +41,11 @@ export function mountNextApiRoutes(app: Express, apiRootDir: string) {
     const mod = require(r.filePath) as RouteModule;
     const mountPath = `/api${r.expressPath}`;
 
-    for (const method of ["GET", "POST", "PUT", "PATCH", "DELETE"] as const) {
+    for (const method of ["HEAD", "GET", "POST", "PUT", "PATCH", "DELETE"] as const) {
       const handler = mod[method];
       if (!handler) continue;
 
-      app[method.toLowerCase() as "get" | "post" | "put" | "patch" | "delete"](
+      app[method.toLowerCase() as "head" | "get" | "post" | "put" | "patch" | "delete"](
         mountPath,
         async (req: Request, res: Response) => {
           try {
@@ -57,7 +57,7 @@ export function mountNextApiRoutes(app: Express, apiRootDir: string) {
               else if (Array.isArray(v)) headers.set(k, v.join(", "));
             }
 
-            const hasBody = method !== "GET" && method !== "DELETE";
+            const hasBody = method !== "GET" && method !== "HEAD" && method !== "DELETE";
             const rawBody = hasBody && req.body && Buffer.isBuffer(req.body) ? req.body : undefined;
             const nextReq = new NextRequest(url, {
               method,

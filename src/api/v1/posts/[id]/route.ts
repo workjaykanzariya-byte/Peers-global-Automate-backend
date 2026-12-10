@@ -1,8 +1,8 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { getDb } from "@/db";
-import { posts, postVariants } from "@/db/schema";
+import { posts, postVariants, socialAccounts, mediaAssets } from "@/db/schema";
 import {
   ApiError,
   apiError,
@@ -15,6 +15,12 @@ import { recordAuditEvent } from "@/lib/audit";
 const updatePostSchema = z.object({
   title: z.string().max(200).optional(),
   sharedCopy: z.string().max(5000).optional(),
+  variants: z.array(z.object({
+    socialAccountId: z.string().uuid(),
+    customCopy: z.string().max(5000).optional(),
+    mediaAssetIds: z.array(z.string().uuid()).default([]),
+    instagramFormat: z.enum(["post", "reel", "story"]).optional(),
+  })).min(1).optional(),
 });
 
 export async function GET(
@@ -58,16 +64,60 @@ export async function PATCH(
     const db = await getDb();
     const ctx = await requireWorkspaceContext(request, db, "content.write");
     const input = updatePostSchema.parse(await request.json());
-
-    const updated = await db
-      .update(posts)
-      .set({ ...input, updatedAt: new Date() })
-      .where(and(eq(posts.id, id), eq(posts.workspaceId, ctx.workspaceId)))
-      .returning();
-
-    if (updated.length === 0) {
+    const [existing] = await db.select().from(posts)
+      .where(and(eq(posts.id, id), eq(posts.workspaceId, ctx.workspaceId))).limit(1);
+    if (!existing) {
       throw new ApiError(404, "NOT_FOUND", "Post not found.");
     }
+    if (existing.status !== "DRAFT" && existing.status !== "FAILED") {
+      throw new ApiError(409, "CONFLICT", "Only drafts and fully failed posts can be edited.");
+    }
+    if (input.variants) {
+      const accountIds = input.variants.map((variant) => variant.socialAccountId);
+      if (new Set(accountIds).size !== accountIds.length) {
+        throw new ApiError(422, "VALIDATION_ERROR", "Select each social account once.");
+      }
+      const accounts = await db.select({ id: socialAccounts.id, providerKey: socialAccounts.providerKey })
+        .from(socialAccounts)
+        .where(and(eq(socialAccounts.workspaceId, ctx.workspaceId), inArray(socialAccounts.id, accountIds)));
+      if (accounts.length !== accountIds.length) {
+        throw new ApiError(422, "VALIDATION_ERROR", "A selected account is unavailable in this workspace.");
+      }
+      for (const variant of input.variants) {
+        if (variant.instagramFormat && accounts.find((account) => account.id === variant.socialAccountId)?.providerKey !== "instagram") {
+          throw new ApiError(422, "VALIDATION_ERROR", "Instagram format can only be set for Instagram accounts.");
+        }
+      }
+      const mediaIds = [...new Set(input.variants.flatMap((variant) => variant.mediaAssetIds))];
+      if (mediaIds.length > 0) {
+        const assets = await db.select({ id: mediaAssets.id }).from(mediaAssets)
+          .where(and(eq(mediaAssets.workspaceId, ctx.workspaceId), inArray(mediaAssets.id, mediaIds)));
+        if (assets.length !== mediaIds.length) {
+          throw new ApiError(422, "VALIDATION_ERROR", "A selected media file is unavailable in this workspace.");
+        }
+      }
+    }
+
+    const updated = await db.transaction(async (transaction) => {
+      const [post] = await transaction.update(posts)
+        .set({ title: input.title, sharedCopy: input.sharedCopy, status: "DRAFT", updatedAt: new Date() })
+        .where(and(eq(posts.id, id), eq(posts.workspaceId, ctx.workspaceId), inArray(posts.status, ["DRAFT", "FAILED"])))
+        .returning();
+      if (!post) throw new ApiError(409, "CONFLICT", "This draft has already changed status.");
+      if (input.variants) {
+        await transaction.delete(postVariants).where(and(eq(postVariants.postId, id), eq(postVariants.workspaceId, ctx.workspaceId)));
+        await transaction.insert(postVariants).values(input.variants.map((variant) => ({
+          workspaceId: ctx.workspaceId,
+          postId: id,
+          socialAccountId: variant.socialAccountId,
+          customCopy: variant.customCopy ?? null,
+          mediaAssetIds: variant.mediaAssetIds,
+          instagramFormat: variant.instagramFormat ?? null,
+          targetStatus: "DRAFT",
+        })));
+      }
+      return post;
+    });
 
     await recordAuditEvent(db, {
       workspaceId: ctx.workspaceId,
@@ -80,7 +130,7 @@ export async function PATCH(
       ipAddress: request.headers.get("x-forwarded-for"),
     });
 
-    return apiSuccess({ post: updated[0] }, requestId);
+    return apiSuccess({ post: updated }, requestId);
   } catch (err) {
     return apiError(err, requestId);
   }

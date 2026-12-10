@@ -6,6 +6,7 @@ import {
   users,
   workspaces,
   workspaceMembers,
+  workspaceSubscriptions,
   memberRoleAssignments,
   roles,
   rolePermissions,
@@ -129,9 +130,13 @@ export async function requireWorkspaceContext(
       workspaceTimezone: workspaces.timezone,
       memberId: workspaceMembers.id,
       memberStatus: workspaceMembers.status,
+      subscriptionStatus: workspaceSubscriptions.status,
+      trialEndsAt: workspaceSubscriptions.trialEndsAt,
+      paidUntil: workspaceSubscriptions.paidUntil,
     })
     .from(workspaceMembers)
     .innerJoin(workspaces, eq(workspaceMembers.workspaceId, workspaces.id))
+    .leftJoin(workspaceSubscriptions, eq(workspaceSubscriptions.workspaceId, workspaces.id))
     .where(
       and(
         eq(workspaceMembers.workspaceId, workspaceId),
@@ -150,6 +155,11 @@ export async function requireWorkspaceContext(
   }
 
   const ws = wsRows[0];
+  const expired = ws.subscriptionStatus === "trialing" ? ws.trialEndsAt : ws.paidUntil;
+  if (expired && expired <= new Date() && !["GET", "HEAD", "DELETE"].includes(request.method) &&
+      !request.nextUrl.pathname.startsWith("/api/v1/billing/")) {
+    throw new ApiError(403, "FORBIDDEN", "Your membership has ended. Open Billing to renew workspace access.");
+  }
 
   const roleRows = await db
     .select({

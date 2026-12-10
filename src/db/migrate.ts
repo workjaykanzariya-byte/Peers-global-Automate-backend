@@ -1,3 +1,4 @@
+import "dotenv/config";
 import { getDb, INITIAL_DDL, seedRbac } from "./index";
 import { sql } from "drizzle-orm";
 

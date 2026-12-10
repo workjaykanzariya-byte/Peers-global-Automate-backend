@@ -53,15 +53,21 @@ function showFeedback(message, isError = false) {
 async function loadPlans() {
   const data = await requestPlans(plansUrl);
   plans = data.plans;
-  table.innerHTML = renderTable(["Membership name", "Price", "Status", "Member limit", "Social account limit", "Updated", "Action"], plans.map(item => [
+  table.innerHTML = renderTable(["Membership name", "Price", "Duration", "Website visibility", "Member limit", "Social account limit", "Updated", "Action"], plans.map(item => [
     escapeText(item.plan_key),
     item.price == null ? "—" : escapeText(`${item.currency} ${item.price}`),
-    escapeText(item.status),
+    item.duration_days ? `${item.duration_days} days` : "—",
+    String(item.status).toLowerCase() === "active" ? "Visible (active)" : "Hidden (inactive)",
     item.max_members,
     item.max_social_accounts,
     fmtDate(item.updated_at),
     `<button type="button" data-plan-id="${encodeURIComponent(item.id)}" class="font-medium text-emerald-700 hover:underline">Edit</button>`
   ]));
+  if (plans.length > 0 && plans.every(item => String(item.status).toLowerCase() !== "active")) {
+    showFeedback("All plans are inactive. Edit a plan and set it to Active to show it on the website.", true);
+  } else {
+    showFeedback("");
+  }
   const membersByWorkspace = new Map();
   for (const member of data.members) {
     if (!membersByWorkspace.has(member.workspace_id)) membersByWorkspace.set(member.workspace_id, []);
@@ -91,8 +97,9 @@ function openPlanDialog(plan = null) {
   document.getElementById("membership-title").textContent = plan ? "Edit membership plan" : "Create membership plan";
   planInput.value = plan?.plan_key ?? "";
   priceInput.value = plan?.price ?? "";
+  document.getElementById("plan-duration").value = plan?.duration_days ?? "";
   currencyInput.value = plan?.currency ?? "";
-  statusInput.value = plan?.status ?? "active";
+  statusInput.value = String(plan?.status ?? "active").toLowerCase();
   memberLimit.value = plan?.max_members ?? 3;
   accountLimit.value = plan?.max_social_accounts ?? 5;
   formError.textContent = "";
@@ -126,6 +133,7 @@ document.getElementById("membership-form").addEventListener("submit", async even
   const body = {
     plan_key: planInput.value.trim(),
     price: priceInput.value.trim(),
+    duration_days: document.getElementById("plan-duration").valueAsNumber,
     currency: currencyInput.value.trim().toUpperCase(),
     status: statusInput.value.trim(),
     max_members: memberLimit.valueAsNumber,

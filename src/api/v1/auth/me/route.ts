@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import {
   workspaces,
@@ -34,7 +34,7 @@ export async function GET(request: NextRequest) {
         organizations,
         eq(workspaces.organizationId, organizations.id)
       )
-      .where(eq(workspaceMembers.userId, auth.userId));
+      .where(and(eq(workspaceMembers.userId, auth.userId), eq(workspaceMembers.status, "active")));
 
     const workspaceList = await Promise.all(
       memberRows.map(async (m) => {
@@ -64,7 +64,7 @@ export async function GET(request: NextRequest) {
           email: auth.email,
           name: auth.name,
         },
-        activeWorkspaceId: auth.activeWorkspaceId,
+        activeWorkspaceId: workspaceList.find((workspace) => workspace.id === auth.activeWorkspaceId)?.id ?? workspaceList[0]?.id ?? null,
         workspaces: workspaceList,
       },
       requestId

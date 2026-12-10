@@ -1,4 +1,5 @@
 import express from "express";
+import { randomBytes } from "node:crypto";
 import cors from "cors";
 import path from "node:path";
 import "dotenv/config";
@@ -24,23 +25,31 @@ app.get("/api/health", async (_req, res) => {
 });
 
 const ADMIN_EMAIL = process.env.ADMIN_EMAIL || "admin@peersautomate.com";
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || "admin123";
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || (process.env.NODE_ENV === "production" ? "" : "admin123");
+const adminSessions = new Map<string, number>();
+
+function adminToken(req: express.Request) {
+  return req.headers.cookie?.match(/(?:^|;\s*)admin_session=([a-f0-9]{64})(?:;|$)/)?.[1] ?? "";
+}
 
 function isAdminAuthenticated(req: express.Request): boolean {
-  const cookieHeader = req.headers.cookie || "";
-  return cookieHeader.split(";").some((c) => c.trim() === "admin_session=1");
+  return (adminSessions.get(adminToken(req)) ?? 0) > Date.now();
 }
 
 app.post("/api/admin/login", (req, res) => {
   const { email, password } = req.body || {};
-  if (email === ADMIN_EMAIL && password === ADMIN_PASSWORD) {
-    res.setHeader("Set-Cookie", "admin_session=1; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400");
+  if (ADMIN_PASSWORD && email === ADMIN_EMAIL && password === ADMIN_PASSWORD) {
+    const token = randomBytes(32).toString("hex");
+    for (const [key, expires] of adminSessions) if (expires <= Date.now()) adminSessions.delete(key);
+    adminSessions.set(token, Date.now() + 86400000);
+    res.cookie("admin_session", token, { httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", maxAge: 86400000 });
     return res.json({ ok: true, email: ADMIN_EMAIL });
   }
   return res.status(401).json({ error: "Invalid email or password" });
 });
 
-app.post("/api/admin/logout", (_req, res) => {
+app.post("/api/admin/logout", (req, res) => {
+  adminSessions.delete(adminToken(req));
   res.setHeader("Set-Cookie", "admin_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0");
   res.json({ ok: true });
 });
@@ -375,6 +384,21 @@ function subscriptionFields(body: Record<string, unknown>) {
     typeof status === "string" ? status.trim() : null, members, accounts];
 }
 
+app.get("/api/v1/billing/plans", async (_req, res) => {
+  try {
+    const { rows } = await pool.query(`
+      SELECT id, plan_key, price, currency, max_members, max_social_accounts, duration_days
+      FROM membership_plans
+      WHERE lower(status) = 'active'
+      ORDER BY plan_key
+    `);
+    res.set("Cache-Control", "no-store").json({ plans: rows });
+  } catch (err) {
+    console.error("Failed to load public membership plans", err);
+    res.status(500).json({ error: "Could not load membership plans." });
+  }
+});
+
 app.get("/api/admin/membership-plans", async (_req, res) => {
   try {
     const [plans, workspaces, members] = await Promise.all([
@@ -398,6 +422,8 @@ app.get("/api/admin/membership-plans", async (_req, res) => {
 });
 
 function membershipPrice(body: Record<string, unknown>) {
+  const duration = body.duration_days;
+  if (duration !== undefined && (typeof duration !== "number" || !Number.isInteger(duration) || duration < 1 || duration > 3650)) return null;
   const { price, currency } = body;
   if (price === undefined && currency === undefined) return { price: null, currency: null };
   if (typeof price !== "string" || !/^\d{1,10}(\.\d{1,2})?$/.test(price.trim()) ||
@@ -412,10 +438,10 @@ app.post("/api/admin/membership-plans", async (req, res) => {
   if (!pricing) return res.status(400).json({ error: "Enter a valid price and three-letter currency code." });
   try {
     const result = await pool.query(`
-      INSERT INTO membership_plans (plan_key, status, max_members, max_social_accounts, price, currency)
-      VALUES ($1, COALESCE($2, 'active'), COALESCE($3, 3), COALESCE($4, 5), $5, $6)
+      INSERT INTO membership_plans (plan_key, status, max_members, max_social_accounts, price, currency, duration_days)
+      VALUES ($1, COALESCE($2, 'active'), COALESCE($3, 3), COALESCE($4, 5), $5, $6, $7)
       ON CONFLICT (plan_key) DO NOTHING RETURNING *
-    `, [...fields, pricing.price, pricing.currency]);
+    `, [...fields, pricing.price, pricing.currency, req.body.duration_days]);
     if (!result.rowCount) return res.status(409).json({ error: "This plan name already exists." });
     res.status(201).json({ plan: result.rows[0] });
   } catch (err) {
@@ -435,9 +461,9 @@ app.patch("/api/admin/membership-plans/:id", async (req, res) => {
     const result = await pool.query(`
       UPDATE membership_plans SET plan_key = $2, status = COALESCE($3, status),
         max_members = COALESCE($4, max_members), max_social_accounts = COALESCE($5, max_social_accounts),
-        price = COALESCE($6, price), currency = COALESCE($7, currency), updated_at = now()
+        price = COALESCE($6, price), currency = COALESCE($7, currency), duration_days = COALESCE($8, duration_days), updated_at = now()
       WHERE id = $1 RETURNING *
-    `, [req.params.id, ...fields, pricing.price, pricing.currency]);
+    `, [req.params.id, ...fields, pricing.price, pricing.currency, req.body.duration_days]);
     if (!result.rowCount) return res.status(404).json({ error: "Membership plan not found." });
     res.json({ plan: result.rows[0] });
   } catch (err) {
