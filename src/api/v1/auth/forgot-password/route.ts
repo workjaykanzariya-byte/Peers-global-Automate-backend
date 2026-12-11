@@ -36,6 +36,12 @@ export async function POST(request: NextRequest) {
       });
 
       const delivery = await sendPasswordReset(email, rawToken, requestId);
+      if (delivery !== "sent") {
+        console.warn("[Password reset email] Delivery was not completed:", {
+          requestId,
+          delivery,
+        });
+      }
       await recordAuditEvent(db, {
         actorUserId: userRows[0].id,
         action: "auth.password_reset_requested",
