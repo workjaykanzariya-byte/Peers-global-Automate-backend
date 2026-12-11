@@ -507,7 +507,9 @@ export async function getDb(): Promise<AppDatabase> {
     }
 
     const pool = new Pool({ connectionString: dbUrl });
+    await pool.query(INITIAL_DDL);
     const db = drizzlePg(pool, { schema }) as unknown as AppDatabase;
+    await seedRbac(db);
     globalForDb.__pulseDb = db;
     return db;
   })();
