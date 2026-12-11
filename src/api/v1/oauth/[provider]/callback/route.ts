@@ -31,6 +31,7 @@ export async function GET(
   context: { params: Promise<{ provider: string }> }
 ) {
   const requestId = createRequestId();
+  let clientPlatform: string | null = null;
   const accept = request.headers.get("accept");
   const acceptsJson = accept?.includes("application/json");
   try {
@@ -39,19 +40,11 @@ export async function GET(
     const code = request.nextUrl.searchParams.get("code");
     const state = request.nextUrl.searchParams.get("state");
 
-    if (errorParam) {
-      throw new ApiError(
-        400,
-        "VALIDATION_ERROR",
-        `Provider denied authorization: ${errorParam}`
-      );
-    }
-
-    if (!code || !state) {
+    if (!state) {
       throw new ApiError(
         422,
         "VALIDATION_ERROR",
-        "Missing required OAuth callback parameters (code, state)."
+        "Missing required OAuth callback state."
       );
     }
 
@@ -96,6 +89,22 @@ export async function GET(
         400,
         "VALIDATION_ERROR",
         "This connection attempt has expired or was already used. Go back to Peers Settings and start a new connection."
+      );
+    }
+    clientPlatform = oauthState.clientPlatform;
+
+    if (errorParam) {
+      throw new ApiError(
+        400,
+        "VALIDATION_ERROR",
+        `Provider denied authorization: ${errorParam}`
+      );
+    }
+    if (!code) {
+      throw new ApiError(
+        422,
+        "VALIDATION_ERROR",
+        "Missing required OAuth callback code."
       );
     }
 
@@ -254,9 +263,10 @@ export async function GET(
       process.env.FRONTEND_URL ||
       process.env.NEXT_PUBLIC_APP_URL ||
       request.nextUrl.origin;
-    return NextResponse.redirect(
-      new URL("/settings?connected=1", redirectBase)
-    );
+    if (clientPlatform === "android") {
+      return NextResponse.redirect("peersautomate://oauth/callback?status=connected");
+    }
+    return NextResponse.redirect(new URL("/settings?connected=1", redirectBase));
   } catch (err) {
     console.error("[OAuth Callback] Error:", {
       requestId,
@@ -264,6 +274,9 @@ export async function GET(
     });
     const response = apiError(err, requestId);
     response.headers.set("Cache-Control", "no-store");
+    if (clientPlatform === "android") {
+      return NextResponse.redirect("peersautomate://oauth/callback?status=error");
+    }
     return response;
   }
 }
