@@ -180,9 +180,11 @@ CREATE TABLE IF NOT EXISTS oauth_states (
   state TEXT NOT NULL UNIQUE,
   code_verifier TEXT,
   redirect_uri TEXT NOT NULL,
+  client_platform TEXT NOT NULL DEFAULT 'web',
   expires_at TIMESTAMPTZ NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+ALTER TABLE oauth_states ADD COLUMN IF NOT EXISTS client_platform TEXT NOT NULL DEFAULT 'web';
 
 CREATE TABLE IF NOT EXISTS social_accounts (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

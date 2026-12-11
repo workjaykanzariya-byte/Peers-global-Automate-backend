@@ -61,6 +61,8 @@ export async function POST(
       state,
       codeVerifier,
       redirectUri,
+      clientPlatform:
+        request.headers.get("x-peers-client") === "android" ? "android" : "web",
       expiresAt: new Date(Date.now() + 10 * 60 * 1000),
     });
 

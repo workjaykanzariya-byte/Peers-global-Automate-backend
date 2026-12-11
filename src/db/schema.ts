@@ -268,6 +268,7 @@ export const oauthStates = pgTable(
     state: text("state").notNull(),
     codeVerifier: text("code_verifier"),
     redirectUri: text("redirect_uri").notNull(),
+    clientPlatform: text("client_platform").default("web").notNull(),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
