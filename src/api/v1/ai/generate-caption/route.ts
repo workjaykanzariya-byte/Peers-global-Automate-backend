@@ -34,45 +34,58 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const endpoint =
-      process.env.AI_API_URL || "https://api.openai.com/v1/chat/completions";
-    const model = process.env.AI_MODEL || "gpt-4o-mini";
+    const model = process.env.AI_MODEL || "gemini-3.8-flash";
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
 
     const res = await fetch(endpoint, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${apiKey}`,
+        "x-goog-api-key": apiKey,
       },
       body: JSON.stringify({
-        model,
-        messages: [
-          {
-            role: "system",
-            content:
-              "You are a social media copywriter. Return a concise, ready-to-edit draft caption. Human confirmation is required before publishing.",
-          },
+        systemInstruction: {
+          parts: [
+            {
+              text: "You are a social media copywriter. Return a concise, ready-to-edit draft caption. Human confirmation is required before publishing.",
+            },
+          ],
+        },
+        contents: [
           {
             role: "user",
-            content: `Write a ${input.tone} social media caption for ${input.platform} about: ${input.topic}`,
+            parts: [
+              {
+                text: `Write a ${input.tone} social media caption for ${input.platform} about: ${input.topic}`,
+              },
+            ],
           },
         ],
-        max_tokens: 250,
+        generationConfig: { maxOutputTokens: 250 },
       }),
     });
 
     if (!res.ok) {
+      const providerError = (await res.json().catch(() => null)) as
+        | { error?: { message?: string } }
+        | null;
+      const detail = providerError?.error?.message;
       throw new ApiError(
         502,
         "INTERNAL_ERROR",
-        `AI provider returned HTTP ${res.status}.`
+        `Gemini returned HTTP ${res.status}${detail ? `: ${detail}` : "."}`
       );
     }
 
     const aiJson = (await res.json()) as {
-      choices?: Array<{ message?: { content?: string } }>;
+      candidates?: Array<{
+        content?: { parts?: Array<{ text?: string }> };
+      }>;
     };
-    const draft = aiJson.choices?.[0]?.message?.content?.trim();
+    const draft = aiJson.candidates?.[0]?.content?.parts
+      ?.map((part) => part.text ?? "")
+      .join("")
+      .trim();
     if (!draft) {
       throw new ApiError(502, "INTERNAL_ERROR", "AI provider returned empty output.");
     }
