@@ -1,3 +1,4 @@
+import { PinterestAdapter, pinterestSandbox } from "./pinterest";
 import { SandboxSocialAdapter } from "./sandbox";
 import { BlueskyAdapter } from "./bluesky";
 import { YouTubeAdapter } from "./youtube";
@@ -71,7 +72,7 @@ export const PROVIDER_CATALOG: ProviderCatalogEntry[] = [
   {
     key: "pinterest",
     name: "Pinterest",
-    isSandbox: false,
+    isSandbox: pinterestSandbox,
     configured: Boolean(
       process.env.PINTEREST_CLIENT_ID && process.env.PINTEREST_CLIENT_SECRET
     ),
@@ -112,6 +113,7 @@ const ADAPTERS: Record<string, SocialProviderAdapter> = {
   meta_facebook: new MetaFacebookAdapter(),
   linkedin: new LinkedInAdapter(),
   x: new XAdapter(),
+  pinterest: new PinterestAdapter(),
   unity_app: new UnityAppAdapter(),
 };
 

@@ -1,0 +1,27 @@
+<!doctype html><meta charset=utf-8><title>Pinterest demo recorder</title>
+<style>body{background:#101930;color:white;font:19px/1.6 Segoe UI,sans-serif;max-width:800px;margin:6vh auto;padding:24px}button,a{background:coral;border:none;border-radius:10px;padding:14px;color:#101930;font:bold 17px sans-serif;cursor:pointer}video{width:100%;margin-top:22px}small{color:#ff997e}button:disabled{opacity:.4}</style>
+<small>PEERS GLOBAL SOCIAL</small><h1>Record the Pinterest demo</h1>
+<p>Open the app in another tab. Sign in before recording. Choose the app tab only so browser addresses and unrelated windows stay hidden. Keep OAuth in the same tab. If it opens a popup, use a dedicated window in full screen and share that window instead.</p>
+<p>Show Connect Pinterest → consent → board → create a test Pin → result. Stop if a password or secret appears. Review before sharing. No audio or uploads.</p>
+<button id=start>Choose tab and record</button> <button id=finish disabled>Stop</button> <a id=save hidden>Save video</a>
+<p id=statusLine></p><video controls></video>
+<script>
+const video=document.querySelector('video');
+start.onclick=async()=>{
+try{
+const stream=await navigator.mediaDevices.getDisplayMedia({video:{frameRate:24},audio:false});
+const mimeType=['video/mp4;codecs=avc1.42001f','video/mp4','video/webm'].find(x=>MediaRecorder.isTypeSupported(x));
+let rec;
+try{rec=new MediaRecorder(stream,{mimeType})}catch(e){stream.getTracks().forEach(t=>t.stop());throw e}
+const parts=[];
+rec.ondataavailable=e=>{if(e.data.size)parts.push(e.data)};
+rec.onstop=()=>{
+stream.getTracks().forEach(t=>t.stop());
+video.src=save.href=URL.createObjectURL(new Blob(parts,{type:mimeType}));
+save.download='Pinterest-live.'+(mimeType.includes('mp4')?'mp4':'webm');
+save.hidden=false;start.disabled=false;finish.disabled=true;statusLine.textContent='Review the recording before saving.'};
+finish.onclick=stream.getVideoTracks()[0].onended=()=>{if(rec.state==='recording')rec.stop()};
+rec.start(1000);start.disabled=true;finish.disabled=false;save.hidden=true;statusLine.textContent='Recording locally. Switch to the app now.';
+}catch(e){statusLine.textContent=e.message}
+};
+</script>

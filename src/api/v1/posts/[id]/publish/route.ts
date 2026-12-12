@@ -7,11 +7,10 @@ import {
   postVariants,
   socialAccounts,
   accountCapabilities,
-  oauthCredentials,
   mediaAssets,
   publishJobs,
 } from "@/db/schema";
-import { decryptSecret } from "@/lib/security/crypto";
+import { publishingToken } from "@/lib/providers/publishing-token";
 import {
   ApiError,
   apiError,
@@ -238,15 +237,7 @@ export async function POST(
         continue;
       }
 
-      const credRows = await db
-        .select({ encryptedAccessToken: oauthCredentials.encryptedAccessToken })
-        .from(oauthCredentials)
-        .where(eq(oauthCredentials.socialAccountId, v.socialAccountId))
-        .limit(1);
-
-      const accessToken = credRows[0]?.encryptedAccessToken
-        ? decryptSecret(credRows[0].encryptedAccessToken)
-        : undefined;
+      const accessToken = await publishingToken(db, v.socialAccountId, adapter);
 
       const publishResult = await adapter.publish(
         {
@@ -258,6 +249,7 @@ export async function POST(
         {
           text: v.customCopy ?? post.sharedCopy,
           mediaMimeTypes: mediaRows.map((m) => m.mimeType),
+          workspaceId: ctx.workspaceId,
           mediaUrls: mediaRows.map((m) => m.url),
           instagramFormat: v.instagramFormat as "post" | "reel" | "story" | undefined,
           accessToken,

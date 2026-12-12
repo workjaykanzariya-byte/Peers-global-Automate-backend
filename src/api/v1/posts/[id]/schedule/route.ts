@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import { z } from "zod";
 import { and, eq } from "drizzle-orm";
 import { getDb } from "@/db";
-import { posts, postVariants, publishJobs } from "@/db/schema";
+import { posts, postVariants, publishJobs, socialAccounts } from "@/db/schema";
 import {
   ApiError,
   apiError,
@@ -39,6 +39,14 @@ export async function POST(
 
     if (postRows.length === 0) {
       throw new ApiError(404, "NOT_FOUND", "Post not found.");
+    }
+
+    const [profile] = await db.select({ id: socialAccounts.id }).from(postVariants)
+      .innerJoin(socialAccounts, eq(postVariants.socialAccountId, socialAccounts.id))
+      .where(and(eq(postVariants.postId, postId), eq(socialAccounts.accountType, "pinterest_profile")))
+      .limit(1);
+    if (profile) {
+      throw new ApiError(422, "VALIDATION_ERROR", "Create a public Pinterest board and reconnect before scheduling.");
     }
 
     await db
