@@ -24,6 +24,8 @@ export async function lockSocialWorkspace(tx: Transaction, workspaceId: string) 
   );
 }
 
+export class SocialLimitError extends ApiError {}
+
 export async function checkSocialLimit(tx: Transaction, workspaceId: string, accountId?: string) {
   const [subscription] = await tx.select({ status: workspaceSubscriptions.status,
     maxSocialAccounts: workspaceSubscriptions.maxSocialAccounts,
@@ -39,6 +41,6 @@ export async function checkSocialLimit(tx: Transaction, workspaceId: string, acc
     eq(socialAccounts.workspaceId, workspaceId),
     ...(accountId ? [(await import("drizzle-orm")).sql`${socialAccounts.id} <> ${accountId}`] : []),
   ));
-  if (Number(rows[0].total) >= limit) throw new ApiError(409, "CONFLICT",
+  if (Number(rows[0].total) >= limit) throw new SocialLimitError(409, "CONFLICT",
     `This workspace has reached its social account limit of ${limit}.`);
 }

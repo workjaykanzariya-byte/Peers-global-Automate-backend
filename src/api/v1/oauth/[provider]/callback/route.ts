@@ -1,4 +1,4 @@
-import { checkSocialLimit, lockSocialWorkspace } from "@/lib/auth/social-limit";
+import { SocialLimitError, checkSocialLimit, lockSocialWorkspace } from "@/lib/auth/social-limit";
 import { NextRequest, NextResponse } from "next/server";
 import { and, eq, gt } from "drizzle-orm";
 import { getDb } from "@/db";
@@ -120,9 +120,11 @@ export async function GET(
       );
     }
 
-    const connectedAccounts = await db.transaction(async (tx) => {
+    const { connectedAccounts, skippedCount } = await db.transaction(async (tx) => {
       await lockSocialWorkspace(tx, oauthState.workspaceId);
       const connectedAccounts = [];
+      let limitError: SocialLimitError | undefined;
+      let skippedCount = 0;
       for (const ext of eligible) {
         const capabilities = await adapter.getCapabilities(ext);
 
@@ -167,7 +169,19 @@ export async function GET(
             })
             .where(eq(socialAccounts.id, accountId));
         } else {
-          await checkSocialLimit(tx, oauthState.workspaceId);
+          // Keep processing reconnects even after all new slots are used.
+          if (!limitError) {
+            try {
+              await checkSocialLimit(tx, oauthState.workspaceId);
+            } catch (err) {
+              if (!(err instanceof SocialLimitError)) throw err;
+              limitError = err;
+            }
+          }
+          if (limitError) {
+            skippedCount++;
+            continue;
+          }
           const [inserted] = await tx
             .insert(socialAccounts)
             .values({
@@ -245,17 +259,19 @@ export async function GET(
           capabilities,
         });
       }
-      return connectedAccounts;
+      if (!connectedAccounts.length && limitError) throw limitError;
+      return { connectedAccounts, skippedCount };
     });
 
     if (acceptsJson) {
-      return apiSuccess({ connectedAccounts }, requestId);
+      return apiSuccess({ connectedAccounts, skippedCount }, requestId);
     }
 
-    if (clientPlatform === "android") {
-      return NextResponse.redirect("peersautomate://oauth/callback?status=connected");
-    }
-    return NextResponse.redirect(new URL("/settings?connected=1", redirectBase));
+    const target = clientPlatform === "android"
+      ? new URL("peersautomate://oauth/callback?status=connected")
+      : new URL("/settings?connected=1", redirectBase);
+    if (skippedCount) target.searchParams.set("skipped", String(skippedCount));
+    return NextResponse.redirect(target);
   } catch (err) {
     console.error("[OAuth Callback] Error:", {
       requestId,
@@ -267,7 +283,7 @@ export async function GET(
       return NextResponse.redirect("peersautomate://oauth/callback?status=error");
     }
     if (acceptsJson) return response;
-    if (err instanceof ApiError && err.code === "CONFLICT" && err.message.includes("social account limit")) {
+    if (err instanceof SocialLimitError) {
       reason = "limit";
     } else if (err instanceof ApiError && err.message.startsWith("Membership ended")) {
       reason = "membership";
