@@ -39,6 +39,7 @@ export interface CredentialResult {
 
 export interface ExternalAccount {
   externalAccountId: string;
+  pinterestProfileId?: string;
   displayName: string;
   handle: string;
   avatarUrl?: string;
@@ -46,6 +47,7 @@ export interface ExternalAccount {
 }
 
 export interface PostPayload {
+  workspaceId?: string;
   text: string;
   instagramFormat?: "post" | "reel" | "story";
   mediaMimeTypes: string[];

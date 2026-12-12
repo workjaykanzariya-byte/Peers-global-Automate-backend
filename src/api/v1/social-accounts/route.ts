@@ -4,6 +4,7 @@ import { getDb } from "@/db";
 import { socialAccounts, accountCapabilities } from "@/db/schema";
 import { apiError, apiSuccess, createRequestId } from "@/lib/api/response";
 import { requireWorkspaceContext } from "@/lib/auth/session";
+import { pinterestSandbox } from "@/lib/providers/pinterest";
 
 export async function GET(request: NextRequest) {
   const requestId = createRequestId();
@@ -42,7 +43,10 @@ export async function GET(request: NextRequest) {
       )
       .where(eq(socialAccounts.workspaceId, ctx.workspaceId));
 
-    return apiSuccess({ accounts: rows }, requestId);
+    const accounts = rows.filter(row =>
+      row.providerKey !== "pinterest" || row.capabilities?.isSandbox === pinterestSandbox
+    );
+    return apiSuccess({ accounts }, requestId);
   } catch (err) {
     return apiError(err, requestId);
   }

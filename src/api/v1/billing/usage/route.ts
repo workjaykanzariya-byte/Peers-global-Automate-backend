@@ -10,6 +10,7 @@ import {
 } from "@/db/schema";
 import { apiError, apiSuccess, createRequestId } from "@/lib/api/response";
 import { requireWorkspaceContext } from "@/lib/auth/session";
+import { socialAccountLimit } from "@/lib/auth/social-limit";
 
 export async function GET(request: NextRequest) {
   const requestId = createRequestId();
@@ -57,7 +58,10 @@ export async function GET(request: NextRequest) {
 
     return apiSuccess(
       {
-        subscription,
+        subscription: {
+          ...subscription,
+          maxSocialAccounts: socialAccountLimit(ctx.workspaceId, subscription.maxSocialAccounts),
+        },
         usage: {
           socialAccounts: accts.length,
           members: members.length,

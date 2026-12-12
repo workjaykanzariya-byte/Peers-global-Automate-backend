@@ -159,11 +159,24 @@ export async function GET(
           .limit(1);
 
         let accountId: string;
+        // Reuse the profile's workspace slot when its first board becomes available.
+        if (!existing.length && provider === "pinterest" && ext.pinterestProfileId) {
+          const [profile] = await tx.select({ id: socialAccounts.id }).from(socialAccounts)
+            .where(and(
+              eq(socialAccounts.workspaceId, oauthState.workspaceId),
+              eq(socialAccounts.providerKey, provider),
+              eq(socialAccounts.accountType, "pinterest_profile"),
+              eq(socialAccounts.externalAccountId, ext.pinterestProfileId)
+            ));
+          if (profile) existing.push(profile);
+        }
         if (existing.length > 0) {
           accountId = existing[0].id;
           await tx
             .update(socialAccounts)
             .set({
+              externalAccountId: ext.externalAccountId,
+              accountType: ext.accountType,
               displayName: ext.displayName,
               handle: ext.handle,
               avatarUrl: ext.avatarUrl ?? null,

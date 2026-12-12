@@ -35,7 +35,7 @@ export async function POST(request: NextRequest) {
       new Set(input.rows.map((r) => r.socialAccountId))
     );
     const validAccounts = await db
-      .select({ id: socialAccounts.id })
+      .select({ id: socialAccounts.id, accountType: socialAccounts.accountType })
       .from(socialAccounts)
       .where(
         and(
@@ -43,7 +43,7 @@ export async function POST(request: NextRequest) {
           inArray(socialAccounts.id, accountIds)
         )
       );
-    const validAccountSet = new Set(validAccounts.map((a) => a.id));
+    const accountTypes = new Map(validAccounts.map((a) => [a.id, a.accountType]));
 
     const seenKeys = new Set<string>();
     let createdCount = 0;
@@ -52,7 +52,11 @@ export async function POST(request: NextRequest) {
 
     for (let i = 0; i < input.rows.length; i++) {
       const row = input.rows[i];
-      if (!validAccountSet.has(row.socialAccountId)) {
+      if (accountTypes.get(row.socialAccountId) === "pinterest_profile") {
+        errors.push({ row: i + 1, message: "Create a public Pinterest board and reconnect before scheduling." });
+        continue;
+      }
+      if (!accountTypes.has(row.socialAccountId)) {
         errors.push({
           row: i + 1,
           message: "Social account does not belong to this workspace.",

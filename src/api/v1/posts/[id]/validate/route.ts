@@ -94,6 +94,7 @@ export async function POST(
           {
             text,
             mediaMimeTypes: mediaRows.map((m) => m.mimeType),
+            workspaceId: ctx.workspaceId,
             mediaUrls: mediaRows.map((m) => m.url),
             instagramFormat: v.instagramFormat as "post" | "reel" | "story" | undefined,
           }
