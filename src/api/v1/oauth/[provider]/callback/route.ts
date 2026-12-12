@@ -1,5 +1,6 @@
 import { SocialLimitError, checkSocialLimit, lockSocialWorkspace } from "@/lib/auth/social-limit";
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest } from "next/server";
+import { oauthReturn } from "@/lib/auth/oauth-return";
 import { and, eq, gt } from "drizzle-orm";
 import { getDb } from "@/db";
 import {
@@ -263,15 +264,11 @@ export async function GET(
       return { connectedAccounts, skippedCount };
     });
 
-    if (acceptsJson) {
+    if (acceptsJson && clientPlatform !== "android") {
       return apiSuccess({ connectedAccounts, skippedCount }, requestId);
     }
 
-    const target = clientPlatform === "android"
-      ? new URL("peersautomate://oauth/callback?status=connected")
-      : new URL("/settings?connected=1", redirectBase);
-    if (skippedCount) target.searchParams.set("skipped", String(skippedCount));
-    return NextResponse.redirect(target);
+    return oauthReturn(clientPlatform, redirectBase, undefined, skippedCount);
   } catch (err) {
     console.error("[OAuth Callback] Error:", {
       requestId,
@@ -279,20 +276,12 @@ export async function GET(
     });
     const response = apiError(err, requestId);
     response.headers.set("Cache-Control", "no-store");
-    if (clientPlatform === "android") {
-      return NextResponse.redirect("peersautomate://oauth/callback?status=error");
-    }
-    if (acceptsJson) return response;
+    if (acceptsJson && clientPlatform !== "android") return response;
     if (err instanceof SocialLimitError) {
       reason = "limit";
     } else if (err instanceof ApiError && err.message.startsWith("Membership ended")) {
       reason = "membership";
     }
-    const target = new URL("/settings", redirectBase);
-    target.searchParams.set("connection_error", reason);
-    const redirect = NextResponse.redirect(target, 303);
-    redirect.headers.set("Cache-Control", "no-store");
-    redirect.headers.set("Referrer-Policy", "no-referrer");
-    return redirect;
+    return oauthReturn(clientPlatform, redirectBase, reason);
   }
 }
