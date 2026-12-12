@@ -21,6 +21,31 @@ import {
 import { requireWorkspaceContext } from "@/lib/auth/session";
 import { getProviderAdapter } from "@/lib/providers/registry";
 import { recordAuditEvent } from "@/lib/audit";
+import { POST as runPublishWorker } from "@/api/v1/worker/run/route";
+
+async function runBackgroundPublishWorker(
+  request: NextRequest,
+  retryNumber = 0
+): Promise<void> {
+  try {
+    const response = await runPublishWorker(request);
+    if (!response.ok) return;
+
+    const body = await response.json();
+    const retryScheduled = body?.data?.processed?.some(
+      (job: { status?: string }) => job.status === "RETRY_SCHEDULED"
+    );
+    if (retryScheduled && retryNumber < 2) {
+      const delayMs = 2 ** (retryNumber + 1) * 60_000;
+      const timer = setTimeout(() => {
+        void runBackgroundPublishWorker(request, retryNumber + 1);
+      }, delayMs);
+      timer.unref?.();
+    }
+  } catch (workerErr) {
+    console.error("[Publish Worker] Background Reel publish failed:", workerErr);
+  }
+}
 
 export async function POST(
   request: NextRequest,
@@ -80,6 +105,8 @@ export async function POST(
     const results = [];
     let anyPublished = false;
     let anyFailed = false;
+    let anyProcessing = false;
+    let queuedInstagramVideo = false;
 
     for (const v of variants) {
       const targetIdempotencyKey = crypto
@@ -102,6 +129,16 @@ export async function POST(
           status: "PUBLISHED",
           externalPostId: v.externalPostId,
           idempotentReplay: true,
+        });
+        continue;
+      }
+      if (existingJob.length > 0 && ["PENDING", "PROCESSING"].includes(existingJob[0].status)) {
+        anyProcessing = true;
+        queuedInstagramVideo ||= v.providerKey === "instagram";
+        results.push({
+          variantId: v.variantId,
+          socialAccountId: v.socialAccountId,
+          status: "PROCESSING",
         });
         continue;
       }
@@ -156,6 +193,50 @@ export async function POST(
                 )
               )
           : [];
+
+      // Instagram may take a minute or longer to process a Reel. Queue it and
+      // return to the mobile client immediately instead of holding its request
+      // open until Meta finishes transcoding.
+      if (
+        v.providerKey === "instagram" &&
+        v.instagramFormat === "reel" &&
+        mediaRows.some((media) => media.mimeType.startsWith("video/"))
+      ) {
+        await db
+          .insert(publishJobs)
+          .values({
+            workspaceId: ctx.workspaceId,
+            postId,
+            postVariantId: v.variantId,
+            socialAccountId: v.socialAccountId,
+            idempotencyKey: targetIdempotencyKey,
+            runAt: new Date(),
+            status: "PENDING",
+            attempts: 0,
+          })
+          .onConflictDoUpdate({
+            target: publishJobs.idempotencyKey,
+            set: {
+              runAt: new Date(),
+              status: "PENDING",
+              attempts: 0,
+              lastError: null,
+              completedAt: null,
+            },
+          });
+        await db
+          .update(postVariants)
+          .set({ targetStatus: "PROCESSING", lastError: null })
+          .where(eq(postVariants.id, v.variantId));
+        anyProcessing = true;
+        queuedInstagramVideo = true;
+        results.push({
+          variantId: v.variantId,
+          socialAccountId: v.socialAccountId,
+          status: "PROCESSING",
+        });
+        continue;
+      }
 
       const credRows = await db
         .select({ encryptedAccessToken: oauthCredentials.encryptedAccessToken })
@@ -251,7 +332,9 @@ export async function POST(
       }
     }
 
-    const finalPostStatus = anyPublished && !anyFailed
+    const finalPostStatus = anyProcessing
+      ? "PROCESSING"
+      : anyPublished && !anyFailed
       ? "PUBLISHED"
       : anyPublished
       ? "PARTIAL_FAILED"
@@ -274,7 +357,27 @@ export async function POST(
       ipAddress: request.headers.get("x-forwarded-for"),
     });
 
-    return apiSuccess({ postId, status: finalPostStatus, results }, requestId);
+    if (queuedInstagramVideo) {
+      const workerRequest = new NextRequest(
+        new URL("/api/v1/worker/run", request.url),
+        {
+          method: "POST",
+          headers: {
+            cookie: request.headers.get("cookie") ?? "",
+            "x-workspace-id": ctx.workspaceId,
+          },
+        }
+      );
+      setTimeout(() => {
+        void runBackgroundPublishWorker(workerRequest);
+      }, 0);
+    }
+
+    return apiSuccess(
+      { postId, status: finalPostStatus, results },
+      requestId,
+      anyProcessing ? 202 : 200
+    );
   } catch (err) {
     return apiError(err, requestId);
   }
