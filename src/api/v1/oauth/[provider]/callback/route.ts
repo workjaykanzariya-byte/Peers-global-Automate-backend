@@ -33,7 +33,9 @@ export async function GET(
   const requestId = createRequestId();
   let clientPlatform: string | null = null;
   const accept = request.headers.get("accept");
-  const acceptsJson = accept?.includes("application/json");
+  const acceptsJson = accept?.includes("application/json") && !accept.includes("text/html");
+  const redirectBase = process.env.FRONTEND_URL || process.env.NEXT_PUBLIC_APP_URL || request.nextUrl.origin;
+  let reason = "failed";
   try {
     const { provider } = await context.params;
     const errorParam = request.nextUrl.searchParams.get("error");
@@ -61,30 +63,7 @@ export async function GET(
       .returning();
 
     if (!oauthState) {
-      if (!acceptsJson && accept?.includes("text/html")) {
-        return new Response(
-          `<!doctype html>
-<html lang="en">
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Connection attempt unavailable</title>
-<main>
-  <h1>Connection attempt unavailable</h1>
-  <p>This connection attempt expired or was already used.</p>
-  <p>Close this tab and return to Peers Settings. If the account is still disconnected, start a new connection there.</p>
-  <p>Request ID: ${requestId}</p>
-</main>
-</html>`,
-          {
-            status: 400,
-            headers: {
-              "Content-Type": "text/html; charset=utf-8",
-              "Cache-Control": "no-store",
-              "Referrer-Policy": "no-referrer",
-            },
-          }
-        );
-      }
+      reason = "expired";
       throw new ApiError(
         400,
         "VALIDATION_ERROR",
@@ -94,6 +73,7 @@ export async function GET(
     clientPlatform = oauthState.clientPlatform;
 
     if (errorParam) {
+      reason = "denied";
       throw new ApiError(
         400,
         "VALIDATION_ERROR",
@@ -272,10 +252,6 @@ export async function GET(
       return apiSuccess({ connectedAccounts }, requestId);
     }
 
-    const redirectBase =
-      process.env.FRONTEND_URL ||
-      process.env.NEXT_PUBLIC_APP_URL ||
-      request.nextUrl.origin;
     if (clientPlatform === "android") {
       return NextResponse.redirect("peersautomate://oauth/callback?status=connected");
     }
@@ -290,6 +266,17 @@ export async function GET(
     if (clientPlatform === "android") {
       return NextResponse.redirect("peersautomate://oauth/callback?status=error");
     }
-    return response;
+    if (acceptsJson) return response;
+    if (err instanceof ApiError && err.code === "CONFLICT" && err.message.includes("social account limit")) {
+      reason = "limit";
+    } else if (err instanceof ApiError && err.message.startsWith("Membership ended")) {
+      reason = "membership";
+    }
+    const target = new URL("/settings", redirectBase);
+    target.searchParams.set("connection_error", reason);
+    const redirect = NextResponse.redirect(target, 303);
+    redirect.headers.set("Cache-Control", "no-store");
+    redirect.headers.set("Referrer-Policy", "no-referrer");
+    return redirect;
   }
 }
