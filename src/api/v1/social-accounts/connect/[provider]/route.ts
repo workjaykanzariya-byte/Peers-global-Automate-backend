@@ -14,6 +14,7 @@ import {
   getProviderCatalogEntry,
 } from "@/lib/providers/registry";
 import { recordAuditEvent } from "@/lib/audit";
+import { oauthClient } from "@/lib/auth/oauth-return";
 
 export async function POST(
   request: NextRequest,
@@ -46,6 +47,7 @@ export async function POST(
       );
     }
 
+    const clientPlatform = oauthClient(request);
     const state = generateSecureToken(24);
     const codeVerifier = generateSecureToken(32);
     const origin =
@@ -61,8 +63,7 @@ export async function POST(
       state,
       codeVerifier,
       redirectUri,
-      clientPlatform:
-        request.headers.get("x-peers-client") === "android" ? "android" : "web",
+      clientPlatform,
       expiresAt: new Date(Date.now() + 10 * 60 * 1000),
     });
 
@@ -79,6 +80,7 @@ export async function POST(
       organizationId: ctx.organizationId,
       actorUserId: ctx.userId,
       action: "social_account.oauth_started",
+      metadata: { clientPlatform },
       resourceType: "social_provider",
       resourceId: provider,
       requestId,
@@ -89,6 +91,7 @@ export async function POST(
       {
         provider,
         authorizationUrl: authUrl.url,
+        clientPlatform,
         state: authUrl.state,
       },
       requestId
