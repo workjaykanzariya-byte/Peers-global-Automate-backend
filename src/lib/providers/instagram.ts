@@ -34,12 +34,16 @@ function getMetaCredentials() {
 async function fetchWithRetry(
   url: string,
   init?: RequestInit,
-  attempts = 3
+  attempts = 3,
+  timeoutMs = 15_000
 ): Promise<Response> {
   let lastErr: unknown;
   for (let i = 0; i < attempts; i++) {
     try {
-      return await fetch(url, init);
+      return await fetch(url, {
+        ...init,
+        signal: init?.signal ?? AbortSignal.timeout(timeoutMs),
+      });
     } catch (err) {
       lastErr = err;
       if (i < attempts - 1) {
