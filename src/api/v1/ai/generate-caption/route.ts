@@ -1,8 +1,8 @@
+import { generateCaption } from "@/lib/gemini";
 import { NextRequest } from "next/server";
 import { z } from "zod";
 import { getDb } from "@/db";
 import {
-  ApiError,
   apiError,
   apiSuccess,
   createRequestId,
@@ -25,70 +25,7 @@ export async function POST(request: NextRequest) {
     const ctx = await requireWorkspaceContext(request, db, "content.write");
     const input = captionSchema.parse(await request.json());
 
-    const apiKey = process.env.AI_API_KEY;
-    if (!apiKey) {
-      throw new ApiError(
-        422,
-        "NOT_SUPPORTED",
-        "AI Assistant is not configured. Set AI_API_KEY in server environment variables."
-      );
-    }
-
-    const model = process.env.AI_MODEL || "gemini-3.8-flash";
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
-
-    const res = await fetch(endpoint, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-goog-api-key": apiKey,
-      },
-      body: JSON.stringify({
-        systemInstruction: {
-          parts: [
-            {
-              text: "You are a social media copywriter. Return a concise, ready-to-edit draft caption. Human confirmation is required before publishing.",
-            },
-          ],
-        },
-        contents: [
-          {
-            role: "user",
-            parts: [
-              {
-                text: `Write a ${input.tone} social media caption for ${input.platform} about: ${input.topic}`,
-              },
-            ],
-          },
-        ],
-        generationConfig: { maxOutputTokens: 250 },
-      }),
-    });
-
-    if (!res.ok) {
-      const providerError = (await res.json().catch(() => null)) as
-        | { error?: { message?: string } }
-        | null;
-      const detail = providerError?.error?.message;
-      throw new ApiError(
-        502,
-        "INTERNAL_ERROR",
-        `Gemini returned HTTP ${res.status}${detail ? `: ${detail}` : "."}`
-      );
-    }
-
-    const aiJson = (await res.json()) as {
-      candidates?: Array<{
-        content?: { parts?: Array<{ text?: string }> };
-      }>;
-    };
-    const draft = aiJson.candidates?.[0]?.content?.parts
-      ?.map((part) => part.text ?? "")
-      .join("")
-      .trim();
-    if (!draft) {
-      throw new ApiError(502, "INTERNAL_ERROR", "AI provider returned empty output.");
-    }
+    const { draft, model } = await generateCaption(input, requestId);
 
     await recordAuditEvent(db, {
       workspaceId: ctx.workspaceId,
