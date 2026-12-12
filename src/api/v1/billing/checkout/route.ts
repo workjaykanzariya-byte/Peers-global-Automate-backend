@@ -6,6 +6,7 @@ import { getDb } from "@/db";
 import { ApiError, apiError, apiSuccess, createRequestId } from "@/lib/api/response";
 import { requireWorkspaceContext } from "@/lib/auth/session";
 import { razorpay } from "@/lib/razorpay";
+import { socialAccountLimit } from "@/lib/auth/social-limit";
 
 export async function POST(request: NextRequest) {
   const requestId = createRequestId();
@@ -23,7 +24,9 @@ export async function POST(request: NextRequest) {
     if (!plan || plan.currency !== "INR" || Number(plan.amount) < 100 || !plan.duration_days) {
       throw new ApiError(422, "VALIDATION_ERROR", "Choose an active INR plan with a price and duration.");
     }
-    if (Number(plan.members) > Number(plan.max_members) || Number(plan.accounts) > Number(plan.max_social_accounts)) {
+    const accountLimit = socialAccountLimit(ctx.workspaceId, Number(plan.max_social_accounts));
+    if (Number(plan.members) > Number(plan.max_members) ||
+        (accountLimit !== null && Number(plan.accounts) > accountLimit)) {
       throw new ApiError(409, "CONFLICT", "This plan is too small for your current workspace usage.");
     }
     const amount = Number(plan.amount);

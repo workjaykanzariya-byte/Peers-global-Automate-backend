@@ -6,6 +6,10 @@ import { ApiError } from "@/lib/api/response";
 type Transaction = Parameters<Parameters<AppDatabase["transaction"]>[0]>[0];
 
 export function socialAccountLimit(workspaceId: string, planLimit = 5): number | null {
+  // Exact match only. Never infer a production exemption from local settings.
+  if (workspaceId && workspaceId === process.env.UNLIMITED_SOCIAL_WORKSPACE_ID?.trim()) {
+    return null;
+  }
   if (process.env.NODE_ENV !== "production" && workspaceId &&
       process.env.LOCAL_UNLIMITED_SOCIAL_WORKSPACE === workspaceId) {
     const url = process.env.DATABASE_URL ?? "";
