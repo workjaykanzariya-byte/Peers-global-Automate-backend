@@ -1,4 +1,4 @@
-import { SocialLimitError, checkSocialLimit, lockSocialWorkspace } from "@/lib/auth/social-limit";
+import { lockSocialWorkspace } from "@/lib/auth/social-limit";
 import { NextRequest } from "next/server";
 import { oauthReturn } from "@/lib/auth/oauth-return";
 import { and, eq, gt } from "drizzle-orm";
@@ -124,7 +124,6 @@ export async function GET(
     const { connectedAccounts, skippedCount } = await db.transaction(async (tx) => {
       await lockSocialWorkspace(tx, oauthState.workspaceId);
       const connectedAccounts = [];
-      let limitError: SocialLimitError | undefined;
       let skippedCount = 0;
       for (const ext of eligible) {
         const capabilities = await adapter.getCapabilities(ext);
@@ -170,19 +169,6 @@ export async function GET(
             })
             .where(eq(socialAccounts.id, accountId));
         } else {
-          // Keep processing reconnects even after all new slots are used.
-          if (!limitError) {
-            try {
-              await checkSocialLimit(tx, oauthState.workspaceId);
-            } catch (err) {
-              if (!(err instanceof SocialLimitError)) throw err;
-              limitError = err;
-            }
-          }
-          if (limitError) {
-            skippedCount++;
-            continue;
-          }
           const [inserted] = await tx
             .insert(socialAccounts)
             .values({
@@ -260,7 +246,6 @@ export async function GET(
           capabilities,
         });
       }
-      if (!connectedAccounts.length && limitError) throw limitError;
       return { connectedAccounts, skippedCount };
     });
 
@@ -277,9 +262,7 @@ export async function GET(
     const response = apiError(err, requestId);
     response.headers.set("Cache-Control", "no-store");
     if (acceptsJson && clientPlatform !== "android") return response;
-    if (err instanceof SocialLimitError) {
-      reason = "limit";
-    } else if (err instanceof ApiError && err.message.startsWith("Membership ended")) {
+    if (err instanceof ApiError && err.message.startsWith("Membership ended")) {
       reason = "membership";
     }
     return oauthReturn(clientPlatform, redirectBase, reason);

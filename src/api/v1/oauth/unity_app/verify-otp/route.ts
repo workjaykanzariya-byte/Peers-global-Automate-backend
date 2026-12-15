@@ -1,4 +1,4 @@
-import { checkSocialLimit, lockSocialWorkspace } from "@/lib/auth/social-limit";
+import { lockSocialWorkspace } from "@/lib/auth/social-limit";
 import { NextRequest } from "next/server";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
@@ -98,7 +98,6 @@ export async function POST(request: NextRequest) {
           })
           .where(eq(socialAccounts.id, accountId));
       } else {
-        await checkSocialLimit(tx, ctx.workspaceId);
         const inserted = await tx
           .insert(socialAccounts)
           .values({

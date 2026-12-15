@@ -61,6 +61,7 @@ export async function GET(request: NextRequest) {
         subscription: {
           ...subscription,
           maxSocialAccounts: socialAccountLimit(ctx.workspaceId, subscription.maxSocialAccounts),
+          maxMembers: null,
         },
         usage: {
           socialAccounts: accts.length,

@@ -47,11 +47,12 @@ export async function POST(request: NextRequest) {
     }
 
     const maxBytes = file.type === "video/mp4" ? MAX_VIDEO_BYTES : MAX_IMAGE_BYTES;
+    const maxSizeLabel = file.type === "video/mp4" ? "200 MB" : "25 MB";
     if (file.size <= 0 || file.size > maxBytes) {
       throw new ApiError(
         422,
         "VALIDATION_ERROR",
-        `File size must be between 1 byte and ${maxBytes / (1024 * 1024)} MB.`
+        `File size must be between 1 byte and ${maxSizeLabel}.`
       );
     }
 
