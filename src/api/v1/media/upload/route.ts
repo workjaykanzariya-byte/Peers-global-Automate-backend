@@ -21,7 +21,8 @@ const ALLOWED_MIME_TYPES = new Set([
   "video/mp4",
 ]);
 
-const MAX_BYTES = 25 * 1024 * 1024; // 25 MB
+const MAX_IMAGE_BYTES = 25 * 1024 * 1024; // 25 MB
+const MAX_VIDEO_BYTES = 200 * 1024 * 1024; // 200 MB
 
 export async function POST(request: NextRequest) {
   const requestId = createRequestId();
@@ -45,11 +46,13 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    if (file.size <= 0 || file.size > MAX_BYTES) {
+    const maxBytes = file.type === "video/mp4" ? MAX_VIDEO_BYTES : MAX_IMAGE_BYTES;
+    const maxSizeLabel = file.type === "video/mp4" ? "200 MB" : "25 MB";
+    if (file.size <= 0 || file.size > maxBytes) {
       throw new ApiError(
         422,
         "VALIDATION_ERROR",
-        "File size must be between 1 byte and 25 MB."
+        `File size must be between 1 byte and ${maxSizeLabel}.`
       );
     }
 
