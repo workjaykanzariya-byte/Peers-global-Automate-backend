@@ -122,6 +122,46 @@ export class YouTubeAdapter implements SocialProviderAdapter {
     };
   }
 
+  async refreshToken(refreshToken: string): Promise<CredentialResult> {
+    const clientId = process.env.GOOGLE_CLIENT_ID;
+    const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
+    if (!clientId || !clientSecret) {
+      throw new Error("GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are required.");
+    }
+
+    const body = new URLSearchParams({
+      client_id: clientId,
+      client_secret: clientSecret,
+      refresh_token: refreshToken,
+      grant_type: "refresh_token",
+    });
+    const res = await fetch("https://oauth2.googleapis.com/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: body.toString(),
+    });
+
+    const data = (await res.json()) as {
+      access_token?: string;
+      expires_in?: number;
+      error?: string;
+      error_description?: string;
+    };
+    if (!res.ok || !data.access_token) {
+      const reason = data.error_description || data.error || `HTTP ${res.status}`;
+      throw new Error(`Google access token refresh failed: ${reason}`);
+    }
+
+    return {
+      accessToken: data.access_token,
+      refreshToken,
+      expiresAt: data.expires_in
+        ? new Date(Date.now() + data.expires_in * 1000)
+        : undefined,
+      grantedScopes: YOUTUBE_SCOPES,
+    };
+  }
+
   async listEligibleAccounts(
     credential: CredentialResult
   ): Promise<ExternalAccount[]> {
