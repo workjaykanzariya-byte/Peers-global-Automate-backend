@@ -3,6 +3,7 @@ import type { AppDatabase } from "@/db";
 import { accountCapabilities, oauthCredentials, socialAccounts } from "@/db/schema";
 import { decryptSecret, encryptSecret } from "@/lib/security/crypto";
 import { PinterestAdapter, pinterestSandbox } from "./pinterest";
+import { YouTubeAdapter } from "./youtube";
 import type { SocialProviderAdapter } from "./types";
 
 export async function publishingToken(db: AppDatabase, accountId: string, adapter: SocialProviderAdapter) {
@@ -14,7 +15,8 @@ export async function publishingToken(db: AppDatabase, accountId: string, adapte
   const condition = eq(oauthCredentials.socialAccountId, accountId);
   const [row] = await db.select().from(oauthCredentials).where(condition);
   if (!row) return undefined;
-  if (!(adapter instanceof PinterestAdapter) || !row.expiresAt || row.expiresAt.getTime() > Date.now() + 60000) {
+  const supportsRefresh = adapter instanceof PinterestAdapter || adapter instanceof YouTubeAdapter;
+  if (!supportsRefresh || !row.expiresAt || row.expiresAt.getTime() > Date.now() + 60000) {
     return decryptSecret(row.encryptedAccessToken);
   }
 
