@@ -387,7 +387,8 @@ function subscriptionFields(body: Record<string, unknown>) {
 app.get("/api/v1/billing/plans", async (_req, res) => {
   try {
     const { rows } = await pool.query(`
-      SELECT id, plan_key, price, currency, max_members, max_social_accounts, duration_days
+      SELECT id, plan_key, price, currency, NULL::integer AS max_members,
+        NULL::integer AS max_social_accounts, duration_days
       FROM membership_plans
       WHERE lower(status) = 'active'
       ORDER BY plan_key
