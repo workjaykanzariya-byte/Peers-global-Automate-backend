@@ -92,6 +92,18 @@ export interface SendResult {
   errorMessage?: string;
 }
 
+export class ProviderOAuthError extends Error {
+  readonly reason: string;
+  readonly safeMessage: string;
+
+  constructor(reason: string, safeMessage: string) {
+    super(safeMessage);
+    this.name = "ProviderOAuthError";
+    this.reason = reason;
+    this.safeMessage = safeMessage;
+  }
+}
+
 export interface SocialProviderAdapter {
   providerKey: string;
   getCapabilities(account: ExternalAccount): Promise<CapabilitySet>;

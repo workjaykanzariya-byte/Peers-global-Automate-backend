@@ -198,12 +198,29 @@ export class UnityAppAdapter implements SocialProviderAdapter {
 
       const uploadJson = (await uploadRes.json().catch(() => ({}))) as {
         id?: string;
-        data?: { id?: string };
+        url?: string;
+        data?: { id?: string; url?: string };
         message?: string;
       };
       const fileId = uploadJson.data?.id ?? uploadJson.id;
+      const uploadedFileUrl =
+        uploadJson.data?.url ??
+        uploadJson.url ??
+        (fileId ? `${baseUrl}/api/v1/files/${fileId}` : null);
+
+      console.info("[UnityApp] Media upload response:", {
+        uploadStatus: uploadRes.status,
+        fileId: fileId ?? null,
+        uploadedFileUrl,
+        mimeType,
+      });
 
       if (!uploadRes.ok || !fileId) {
+        console.warn("[UnityApp] Media upload failed:", {
+          uploadStatus: uploadRes.status,
+          fileId: fileId ?? null,
+          message: uploadJson.message ?? null,
+        });
         return {
           status: "FAILED",
           errorCode: "UNITY_APP_MEDIA_UPLOAD_FAILED",
@@ -233,9 +250,35 @@ export class UnityAppAdapter implements SocialProviderAdapter {
 
     const data = (await res.json().catch(() => ({}))) as {
       id?: string;
-      data?: { id?: string };
+      data?: {
+        id?: string;
+        image?: string | null;
+        media_url?: string | null;
+        media?: Array<{ id?: string; type?: string; url?: string | null }>;
+      };
+      media?: Array<{ id?: string; type?: string; url?: string | null }>;
       message?: string;
     };
+
+    const externalPostId = data.data?.id ?? data.id;
+    const responseMedia = data.data?.media ?? data.media ?? [];
+    const attachedMediaIds =
+      responseMedia.length > 0
+        ? responseMedia.map((m) => m.id).filter((id): id is string => Boolean(id))
+        : mediaEntries.map((m) => m.id);
+    const finalImageUrl =
+      responseMedia.find((m) => m.url)?.url ??
+      data.data?.media_url ??
+      data.data?.image ??
+      (attachedMediaIds[0] ? `${baseUrl}/api/v1/files/${attachedMediaIds[0]}` : null);
+
+    console.info("[UnityApp] Post publish response:", {
+      postStatus: res.status,
+      externalPostId: externalPostId ?? null,
+      requestedMediaIds: mediaEntries.map((m) => m.id),
+      attachedMediaIds,
+      finalImageUrl,
+    });
 
     if (!res.ok) {
       return {
@@ -249,7 +292,7 @@ export class UnityAppAdapter implements SocialProviderAdapter {
 
     return {
       status: "PUBLISHED",
-      externalPostId: data.id ?? data.data?.id ?? `unity_${Date.now()}`,
+      externalPostId: externalPostId ?? `unity_${Date.now()}`,
     };
   }
 }
