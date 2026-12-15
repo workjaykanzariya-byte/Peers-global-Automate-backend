@@ -9,6 +9,7 @@ import {
   OAuthCallbackParams,
   OAuthContext,
   PostPayload,
+  ProviderOAuthError,
   PublishResult,
   SocialProviderAdapter,
   ValidationResult,
@@ -19,6 +20,119 @@ const YOUTUBE_SCOPES = [
   "https://www.googleapis.com/auth/youtube.readonly",
   "https://www.googleapis.com/auth/youtube.upload",
 ];
+
+function youtubeRedirectUri(fallback: string): string {
+  return (
+    process.env.YOUTUBE_REDIRECT_URI ||
+    process.env.GOOGLE_REDIRECT_URI ||
+    fallback
+  );
+}
+
+function classifyGoogleTokenError(
+  status: number,
+  rawBody: string
+): ProviderOAuthError {
+  let errorCode = "";
+  let errorDescription = "";
+  try {
+    const parsed = JSON.parse(rawBody) as {
+      error?: string;
+      error_description?: string;
+    };
+    errorCode = (parsed.error || "").toLowerCase();
+    errorDescription = parsed.error_description || "";
+  } catch {
+    // Ignore non-JSON body to avoid leaking raw HTML/upstream text.
+  }
+
+  if (errorCode === "redirect_uri_mismatch") {
+    return new ProviderOAuthError(
+      "oauth_redirect_mismatch",
+      "Google rejected the OAuth redirect URI (redirect_uri_mismatch)."
+    );
+  }
+  if (
+    errorCode === "invalid_client" ||
+    errorCode === "unauthorized_client" ||
+    errorCode === "deleted_client"
+  ) {
+    return new ProviderOAuthError(
+      "oauth_client_error",
+      `Google OAuth client configuration failed (${errorCode}).`
+    );
+  }
+  if (status >= 500) {
+    return new ProviderOAuthError(
+      "provider_unavailable",
+      `Google OAuth service returned ${status}.`
+    );
+  }
+  const safeDetail = errorCode || errorDescription.slice(0, 80) || `HTTP ${status}`;
+  return new ProviderOAuthError(
+    "oauth_token_error",
+    `Google token exchange failed (${safeDetail}).`
+  );
+}
+
+function classifyYouTubeApiError(
+  status: number,
+  rawBody: string
+): ProviderOAuthError {
+  let reason = "";
+  let message = "";
+  try {
+    const parsed = JSON.parse(rawBody) as {
+      error?: {
+        status?: string;
+        message?: string;
+        errors?: Array<{ reason?: string; message?: string }>;
+      };
+    };
+    reason = parsed.error?.errors?.[0]?.reason || parsed.error?.status || "";
+    message = parsed.error?.message || "";
+  } catch {
+    // Ignore non-JSON body to avoid leaking raw HTML/upstream text.
+  }
+
+  const normalizedReason = reason.toLowerCase();
+  if (
+    normalizedReason === "accessnotconfigured" ||
+    normalizedReason === "service_disabled" ||
+    /youtube data api v3 has not been used|not enabled/i.test(message)
+  ) {
+    return new ProviderOAuthError(
+      "youtube_api_disabled",
+      "YouTube Data API v3 is not enabled in the Google Cloud project."
+    );
+  }
+  if (
+    normalizedReason === "insufficientpermissions" ||
+    normalizedReason === "forbidden" ||
+    status === 403
+  ) {
+    return new ProviderOAuthError(
+      "youtube_scope_missing",
+      "Google account did not grant required YouTube permissions."
+    );
+  }
+  if (status === 401) {
+    return new ProviderOAuthError(
+      "oauth_token_error",
+      "Google rejected the YouTube access token during channel lookup."
+    );
+  }
+  if (status >= 500) {
+    return new ProviderOAuthError(
+      "provider_unavailable",
+      `YouTube API service returned ${status}.`
+    );
+  }
+  return new ProviderOAuthError(
+    "failed",
+    `YouTube channel lookup failed (${reason || `HTTP ${status}`}).`
+  );
+}
 
 function toBase64UrlSha256(verifier: string): string {
   return crypto.createHash("sha256").update(verifier).digest("base64url");
@@ -47,12 +161,15 @@ export class YouTubeAdapter implements SocialProviderAdapter {
   async beginOAuth(context: OAuthContext): Promise<AuthorizationUrl> {
     const clientId = process.env.GOOGLE_CLIENT_ID;
     if (!clientId) {
-      throw new Error("GOOGLE_CLIENT_ID is not configured.");
+      throw new ProviderOAuthError(
+        "oauth_client_error",
+        "GOOGLE_CLIENT_ID is not configured."
+      );
     }
 
     const url = new URL("https://accounts.google.com/o/oauth2/v2/auth");
     url.searchParams.set("client_id", clientId);
-    url.searchParams.set("redirect_uri", context.redirectUri);
+    url.searchParams.set("redirect_uri", youtubeRedirectUri(context.redirectUri));
     url.searchParams.set("response_type", "code");
     url.searchParams.set("scope", YOUTUBE_SCOPES.join(" "));
     url.searchParams.set("access_type", "offline");
@@ -80,14 +197,17 @@ export class YouTubeAdapter implements SocialProviderAdapter {
     const clientId = process.env.GOOGLE_CLIENT_ID;
     const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
     if (!clientId || !clientSecret) {
-      throw new Error("GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are required.");
+      throw new ProviderOAuthError(
+        "oauth_client_error",
+        "GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are required."
+      );
     }
 
     const body = new URLSearchParams({
       code: params.code,
       client_id: clientId,
       client_secret: clientSecret,
-      redirect_uri: params.redirectUri,
+      redirect_uri: youtubeRedirectUri(params.redirectUri),
       grant_type: "authorization_code",
     });
     if (params.codeVerifier) {
@@ -102,7 +222,7 @@ export class YouTubeAdapter implements SocialProviderAdapter {
 
     if (!res.ok) {
       const errText = await res.text();
-      throw new Error(`Google token exchange failed (${res.status}): ${errText}`);
+      throw classifyGoogleTokenError(res.status, errText);
     }
 
     const data = (await res.json()) as {
@@ -174,7 +294,7 @@ export class YouTubeAdapter implements SocialProviderAdapter {
 
     if (!res.ok) {
       const errText = await res.text();
-      throw new Error(`YouTube channel lookup failed (${res.status}): ${errText}`);
+      throw classifyYouTubeApiError(res.status, errText);
     }
 
     const data = (await res.json()) as {

@@ -17,6 +17,7 @@ import {
 } from "@/lib/api/response";
 import { encryptSecret } from "@/lib/security/crypto";
 import { getProviderAdapter } from "@/lib/providers/registry";
+import { ProviderOAuthError } from "@/lib/providers/types";
 import { recordAuditEvent } from "@/lib/audit";
 
 export function HEAD() {
@@ -25,6 +26,22 @@ export function HEAD() {
     status: 405,
     headers: { Allow: "GET", "Cache-Control": "no-store" },
   });
+}
+
+function mapProviderErrorParam(errorParam: string): string {
+  const normalized = errorParam.toLowerCase();
+  if (normalized === "redirect_uri_mismatch") return "oauth_redirect_mismatch";
+  if (normalized === "unauthorized_client" || normalized === "invalid_client") {
+    return "oauth_client_error";
+  }
+  if (
+    normalized === "org_internal" ||
+    normalized === "admin_policy_enforced" ||
+    normalized === "access_blocked"
+  ) {
+    return "google_consent_blocked";
+  }
+  return "denied";
 }
 
 export async function GET(
@@ -37,8 +54,10 @@ export async function GET(
   const acceptsJson = accept?.includes("application/json") && !accept.includes("text/html");
   const redirectBase = process.env.FRONTEND_URL || process.env.NEXT_PUBLIC_APP_URL || request.nextUrl.origin;
   let reason = "failed";
+  let providerName = "unknown";
   try {
     const { provider } = await context.params;
+    providerName = provider;
     const errorParam = request.nextUrl.searchParams.get("error");
     const code = request.nextUrl.searchParams.get("code");
     const state = request.nextUrl.searchParams.get("state");
@@ -74,7 +93,7 @@ export async function GET(
     clientPlatform = oauthState.clientPlatform;
 
     if (errorParam) {
-      reason = "denied";
+      reason = mapProviderErrorParam(errorParam);
       throw new ApiError(
         400,
         "VALIDATION_ERROR",
@@ -106,7 +125,12 @@ export async function GET(
 
       eligible = await adapter.listEligibleAccounts(credential);
     } catch (providerErr) {
+      if (providerErr instanceof ProviderOAuthError) {
+        reason = providerErr.reason;
+        throw new ApiError(502, "VALIDATION_ERROR", providerErr.safeMessage);
+      }
       if (providerErr instanceof ApiError) throw providerErr;
+      reason = "provider_unavailable";
       const msg =
         providerErr instanceof Error
           ? providerErr.message
@@ -114,10 +138,13 @@ export async function GET(
       throw new ApiError(502, "VALIDATION_ERROR", msg);
     }
     if (eligible.length === 0) {
+      reason = provider === "youtube" ? "youtube_no_channel" : "no_accounts";
       throw new ApiError(
         422,
         "VALIDATION_ERROR",
-        "No eligible accounts returned by provider."
+        provider === "youtube"
+          ? "No YouTube channel was found on that Google account."
+          : "No eligible accounts returned by provider."
       );
     }
 
@@ -257,6 +284,8 @@ export async function GET(
   } catch (err) {
     console.error("[OAuth Callback] Error:", {
       requestId,
+      provider: providerName,
+      reason,
       message: err instanceof Error ? err.message : "Unknown error",
     });
     const response = apiError(err, requestId);
@@ -265,6 +294,6 @@ export async function GET(
     if (err instanceof ApiError && err.message.startsWith("Membership ended")) {
       reason = "membership";
     }
-    return oauthReturn(clientPlatform, redirectBase, reason);
+    return oauthReturn(clientPlatform, redirectBase, reason, 0, requestId);
   }
 }

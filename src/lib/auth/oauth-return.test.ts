@@ -30,4 +30,12 @@ test("web stays on settings including Android browsers and unknown platforms", (
   assert.equal(classify("Chrome", "https://other.example"), "web");
   assert.equal(oauthReturn("web", base, undefined, 2).headers.get("location"), base + "/settings?connected=1&skipped=2");
   assert.equal(oauthReturn(null, base, "expired").headers.get("location"), base + "/settings?connection_error=expired");
+  assert.equal(
+    oauthReturn("web", base, "youtube_api_disabled", 0, "req_0123456789abcdef").headers.get("location"),
+    base + "/settings?connection_error=youtube_api_disabled&request_id=req_0123456789abcdef"
+  );
+  assert.equal(
+    oauthReturn("web", base, "untrusted text!", 0, "bad_req").headers.get("location"),
+    base + "/settings?connection_error=failed"
+  );
 });

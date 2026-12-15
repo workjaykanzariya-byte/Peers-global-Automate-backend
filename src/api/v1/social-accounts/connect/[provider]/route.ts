@@ -13,6 +13,7 @@ import {
   getProviderAdapter,
   getProviderCatalogEntry,
 } from "@/lib/providers/registry";
+import { ProviderOAuthError } from "@/lib/providers/types";
 import { recordAuditEvent } from "@/lib/audit";
 import { oauthClient } from "@/lib/auth/oauth-return";
 
@@ -67,13 +68,21 @@ export async function POST(
       expiresAt: new Date(Date.now() + 10 * 60 * 1000),
     });
 
-    const authUrl = await adapter.beginOAuth({
-      workspaceId: ctx.workspaceId,
-      userId: ctx.userId,
-      state,
-      redirectUri,
-      codeVerifier,
-    });
+    let authUrl;
+    try {
+      authUrl = await adapter.beginOAuth({
+        workspaceId: ctx.workspaceId,
+        userId: ctx.userId,
+        state,
+        redirectUri,
+        codeVerifier,
+      });
+    } catch (err) {
+      if (err instanceof ProviderOAuthError) {
+        throw new ApiError(422, "NOT_SUPPORTED", err.safeMessage);
+      }
+      throw err;
+    }
 
     await recordAuditEvent(db, {
       workspaceId: ctx.workspaceId,

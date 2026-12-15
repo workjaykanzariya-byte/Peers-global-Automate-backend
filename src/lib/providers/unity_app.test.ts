@@ -1,0 +1,104 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import path from "node:path";
+import { UnityAppAdapter } from "./unity_app";
+
+test("UnityAppAdapter publish uploads media, attaches media ID, and logs safe diagnostics", async (t) => {
+  const prevEnv = process.env;
+  process.env = {
+    ...prevEnv,
+    UNITY_APP_URL: "https://dev.peersunity.com",
+    UNITY_APP_TOKEN: "secret-unity-token",
+  };
+  t.after(() => {
+    process.env = prevEnv;
+  });
+
+  const tmpRel = path.join("uploads", "test-unity-check.png");
+  const tmpAbs = path.join(process.cwd(), "public", tmpRel);
+  await fs.mkdir(path.dirname(tmpAbs), { recursive: true });
+  await fs.writeFile(
+    tmpAbs,
+    Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+      "base64"
+    )
+  );
+  t.after(async () => {
+    await fs.rm(tmpAbs, { force: true });
+  });
+
+  const infoLogs: unknown[][] = [];
+  t.mock.method(console, "info", (...args: unknown[]) => {
+    infoLogs.push(args);
+  });
+
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async (url: string | URL) => {
+    calls += 1;
+    const href = String(url);
+    if (href.endsWith("/api/v1/files/upload")) {
+      return Response.json(
+        {
+          success: true,
+          data: {
+            id: "file-uuid-123",
+            url: "https://dev.peersunity.com/api/v1/files/file-uuid-123",
+          },
+        },
+        { status: 201 }
+      );
+    }
+    if (href.endsWith("/api/v1/posts")) {
+      return Response.json(
+        {
+          success: true,
+          data: {
+            id: "post-uuid-456",
+            media: [
+              {
+                id: "file-uuid-123",
+                type: "image",
+                url: "https://dev.peersunity.com/api/v1/files/file-uuid-123",
+              },
+            ],
+          },
+        },
+        { status: 200 }
+      );
+    }
+    throw new Error(`Unexpected fetch URL: ${href}`);
+  });
+
+  const adapter = new UnityAppAdapter();
+  const result = await adapter.publish(
+    {
+      externalAccountId: "acct-1",
+      displayName: "Peers Global Unity",
+      handle: "unity@example.com",
+      accountType: "unity_app_user",
+    },
+    {
+      text: "Hello Unity",
+      mediaMimeTypes: ["image/png"],
+      mediaUrls: [`/${tmpRel.replace(/\\/g, "/")}`],
+      accessToken: "secret-unity-token",
+    },
+    "idem-1"
+  );
+
+  assert.equal(calls, 2);
+  assert.equal(result.status, "PUBLISHED");
+  assert.equal(result.externalPostId, "post-uuid-456");
+
+  const logText = JSON.stringify(infoLogs);
+  assert.match(logText, /"uploadStatus":201/);
+  assert.match(logText, /"fileId":"file-uuid-123"/);
+  assert.match(logText, /"attachedMediaIds":\["file-uuid-123"\]/);
+  assert.match(
+    logText,
+    /"finalImageUrl":"https:\/\/dev\.peersunity\.com\/api\/v1\/files\/file-uuid-123"/
+  );
+  assert.doesNotMatch(logText, /secret-unity-token/);
+});

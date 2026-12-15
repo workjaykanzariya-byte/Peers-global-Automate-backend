@@ -16,12 +16,32 @@ export function oauthClient(request: Request): "android" | "web" {
   return "web";
 }
 
-export function oauthReturn(platform: string | null, webBase: string, reason?: string, skipped = 0) {
+const SAFE_REASON_PATTERN = /^[a-z0-9_]{1,64}$/;
+const SAFE_REQUEST_ID_PATTERN = /^req_[a-f0-9]{8,32}$/i;
+
+export function oauthReturn(
+  platform: string | null,
+  webBase: string,
+  reason?: string,
+  skipped = 0,
+  requestId?: string
+) {
   const app = platform === "android";
   const target = app ? new URL("peersautomate://oauth/callback") : new URL("/settings", webBase);
-  if (app) target.searchParams.set("status", reason ? "error" : "connected");
-  else if (reason) target.searchParams.set("connection_error", reason);
-  else target.searchParams.set("connected", "1");
+  const safeReason = reason && SAFE_REASON_PATTERN.test(reason) ? reason : reason ? "failed" : undefined;
+  const safeRequestId = requestId && SAFE_REQUEST_ID_PATTERN.test(requestId) ? requestId : undefined;
+  if (app) {
+    target.searchParams.set("status", safeReason ? "error" : "connected");
+    if (safeReason && safeRequestId) {
+      target.searchParams.set("connection_error", safeReason);
+      target.searchParams.set("request_id", safeRequestId);
+    }
+  } else if (safeReason) {
+    target.searchParams.set("connection_error", safeReason);
+    if (safeRequestId) target.searchParams.set("request_id", safeRequestId);
+  } else {
+    target.searchParams.set("connected", "1");
+  }
   if (skipped) target.searchParams.set("skipped", String(skipped));
   const redirect = NextResponse.redirect(target, 303);
   redirect.headers.set("Cache-Control", "no-store");
