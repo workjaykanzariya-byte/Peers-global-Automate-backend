@@ -21,7 +21,7 @@ const ALLOWED_MIME_TYPES = new Set([
   "video/mp4",
 ]);
 
-const MAX_IMAGE_BYTES = 200 * 1024 * 1024; // 200 MB
+const MAX_IMAGE_BYTES = 25 * 1024 * 1024; // 25 MB
 const MAX_VIDEO_BYTES = 200 * 1024 * 1024; // 200 MB
 
 export async function POST(request: NextRequest) {
