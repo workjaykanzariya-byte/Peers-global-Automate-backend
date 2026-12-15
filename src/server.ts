@@ -10,6 +10,9 @@ const app = express();
 const port = Number(process.env.PORT || 4000);
 
 app.use(cors({ origin: true, credentials: true }));
+// Allow the upload route to receive a 200 MB file plus multipart boundaries.
+// Keep the lower request-body limit for all other API endpoints.
+app.use("/api/v1/media/upload", express.raw({ type: "*/*", limit: "225mb" }));
 app.use("/api/v1", express.raw({ type: "*/*", limit: "50mb" }));
 app.use("/api/admin", express.json());
 app.use(express.static(path.join(process.cwd(), "public"), { extensions: ["html"] }));
