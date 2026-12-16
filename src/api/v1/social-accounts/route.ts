@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { eq } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import { getDb } from "@/db";
 import { socialAccounts, accountCapabilities } from "@/db/schema";
 import { apiError, apiSuccess, createRequestId } from "@/lib/api/response";
@@ -41,7 +41,10 @@ export async function GET(request: NextRequest) {
         accountCapabilities,
         eq(socialAccounts.id, accountCapabilities.socialAccountId)
       )
-      .where(eq(socialAccounts.workspaceId, ctx.workspaceId));
+      .where(and(
+        eq(socialAccounts.workspaceId, ctx.workspaceId),
+        ne(socialAccounts.healthStatus, "pending_selection")
+      ));
 
     const accounts = rows.filter(row =>
       row.providerKey !== "pinterest" || row.capabilities?.isSandbox === pinterestSandbox

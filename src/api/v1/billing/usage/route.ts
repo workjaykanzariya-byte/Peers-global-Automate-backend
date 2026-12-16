@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, ne, sql } from "drizzle-orm";
 import { paymentConfigured } from "@/lib/razorpay";
 import { getDb } from "@/db";
 import {
@@ -27,7 +27,10 @@ export async function GET(request: NextRequest) {
       db
         .select({ id: socialAccounts.id })
         .from(socialAccounts)
-        .where(eq(socialAccounts.workspaceId, ctx.workspaceId)),
+        .where(and(
+          eq(socialAccounts.workspaceId, ctx.workspaceId),
+          ne(socialAccounts.healthStatus, "pending_selection")
+        )),
       db
         .select({ id: workspaceMembers.id })
         .from(workspaceMembers)
