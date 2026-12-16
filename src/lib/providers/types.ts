@@ -39,11 +39,13 @@ export interface CredentialResult {
 
 export interface ExternalAccount {
   externalAccountId: string;
+  providerAccessToken?: string;
   pinterestProfileId?: string;
   displayName: string;
   handle: string;
   avatarUrl?: string;
   accountType: string;
+  tasks?: string[];
 }
 
 export interface PostPayload {

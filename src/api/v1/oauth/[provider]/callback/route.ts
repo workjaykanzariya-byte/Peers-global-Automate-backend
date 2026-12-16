@@ -59,6 +59,8 @@ export async function GET(
     const { provider } = await context.params;
     providerName = provider;
     const errorParam = request.nextUrl.searchParams.get("error");
+    const errorReason = request.nextUrl.searchParams.get("error_reason");
+    const errorCode = request.nextUrl.searchParams.get("error_code");
     const code = request.nextUrl.searchParams.get("code");
     const state = request.nextUrl.searchParams.get("state");
 
@@ -94,10 +96,18 @@ export async function GET(
 
     if (errorParam) {
       reason = mapProviderErrorParam(errorParam);
+      console.warn("[OAuth Callback] Provider returned error query:", {
+        requestId,
+        provider,
+        errorParam,
+        errorReason: errorReason ?? null,
+        errorCode: errorCode ?? null,
+        mappedReason: reason,
+      });
       throw new ApiError(
         400,
         "VALIDATION_ERROR",
-        `Provider denied authorization: ${errorParam}`
+        `Provider authorization returned '${errorParam}'${errorCode ? ` (code ${errorCode})` : ""}.`
       );
     }
     if (!code) {
@@ -129,7 +139,10 @@ export async function GET(
         reason = providerErr.reason;
         throw new ApiError(502, "VALIDATION_ERROR", providerErr.safeMessage);
       }
-      if (providerErr instanceof ApiError) throw providerErr;
+      if (providerErr instanceof ApiError) {
+        reason = providerErr.status >= 500 ? "provider_unavailable" : "validation_error";
+        throw providerErr;
+      }
       reason = "provider_unavailable";
       const msg =
         providerErr instanceof Error
@@ -156,7 +169,7 @@ export async function GET(
         const capabilities = await adapter.getCapabilities(ext);
 
         const existing = await tx
-          .select({ id: socialAccounts.id })
+          .select({ id: socialAccounts.id, healthStatus: socialAccounts.healthStatus })
           .from(socialAccounts)
           .where(
             and(
@@ -168,9 +181,14 @@ export async function GET(
           .limit(1);
 
         let accountId: string;
+        const needsAccountSelection = provider === "meta_facebook" &&
+          (!existing.length || existing[0].healthStatus === "pending_selection");
         // Reuse the profile's workspace slot when its first board becomes available.
         if (!existing.length && provider === "pinterest" && ext.pinterestProfileId) {
-          const [profile] = await tx.select({ id: socialAccounts.id }).from(socialAccounts)
+          const [profile] = await tx.select({
+            id: socialAccounts.id,
+            healthStatus: socialAccounts.healthStatus,
+          }).from(socialAccounts)
             .where(and(
               eq(socialAccounts.workspaceId, oauthState.workspaceId),
               eq(socialAccounts.providerKey, provider),
@@ -189,7 +207,7 @@ export async function GET(
               displayName: ext.displayName,
               handle: ext.handle,
               avatarUrl: ext.avatarUrl ?? null,
-              healthStatus: "connected",
+              healthStatus: needsAccountSelection ? "pending_selection" : "connected",
               grantedScopes: credential.grantedScopes,
               tokenExpiresAt: credential.expiresAt ?? null,
               updatedAt: new Date(),
@@ -206,7 +224,7 @@ export async function GET(
               handle: ext.handle,
               avatarUrl: ext.avatarUrl ?? null,
               accountType: ext.accountType,
-              healthStatus: "connected",
+              healthStatus: needsAccountSelection ? "pending_selection" : "connected",
               grantedScopes: credential.grantedScopes,
               tokenExpiresAt: credential.expiresAt ?? null,
             })
@@ -214,7 +232,9 @@ export async function GET(
           accountId = inserted.id;
         }
 
-        const encryptedAccessToken = encryptSecret(credential.accessToken);
+        const encryptedAccessToken = encryptSecret(
+          ext.providerAccessToken ?? credential.accessToken
+        );
         const encryptedRefreshToken = credential.refreshToken
           ? encryptSecret(credential.refreshToken)
           : null;
@@ -238,34 +258,39 @@ export async function GET(
             },
           });
 
-        await tx
-          .insert(accountCapabilities)
-          .values({
-            workspaceId: oauthState.workspaceId,
-            socialAccountId: accountId,
-            ...capabilities,
-          })
-          .onConflictDoUpdate({
-            target: accountCapabilities.socialAccountId,
-            set: capabilities,
-          });
+        if (!needsAccountSelection) {
+          await tx
+            .insert(accountCapabilities)
+            .values({
+              workspaceId: oauthState.workspaceId,
+              socialAccountId: accountId,
+              ...capabilities,
+            })
+            .onConflictDoUpdate({
+              target: accountCapabilities.socialAccountId,
+              set: capabilities,
+            });
+        }
 
         await recordAuditEvent(tx, {
           workspaceId: oauthState.workspaceId,
           actorUserId: oauthState.userId,
-          action: "social_account.connected",
+          action: needsAccountSelection
+            ? "social_account.selection_pending"
+            : "social_account.connected",
           resourceType: "social_account",
           resourceId: accountId,
           metadata: {
             provider,
             externalAccountId: ext.externalAccountId,
             isSandbox: capabilities.isSandbox,
+            pendingSelection: needsAccountSelection,
           },
           requestId,
           ipAddress: request.headers.get("x-forwarded-for"),
         });
 
-        connectedAccounts.push({
+        if (!needsAccountSelection) connectedAccounts.push({
           id: accountId,
           providerKey: provider,
           displayName: ext.displayName,
@@ -274,6 +299,14 @@ export async function GET(
         });
       }
       return { connectedAccounts, skippedCount };
+    });
+
+    console.info("[OAuth Callback] Completed:", {
+      requestId,
+      provider,
+      eligibleCount: eligible.length,
+      connectedCount: connectedAccounts.length,
+      pendingSelectionCount: eligible.length - connectedAccounts.length,
     });
 
     if (acceptsJson && clientPlatform !== "android") {
