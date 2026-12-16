@@ -161,6 +161,14 @@ test("Facebook token exchange captures Meta error code, subcode, and fbtrace_id"
   );
 
   const adapter = new MetaFacebookAdapter();
+  const auth = await adapter.beginOAuth({
+    workspaceId: "ws-1",
+    userId: "user-1",
+    state: "state-1",
+    redirectUri: "https://social.peersglobal.com/api/v1/oauth/meta_facebook/callback",
+  });
+  assert.equal(new URL(auth.url).searchParams.get("display"), "page");
+
   await assert.rejects(
     () =>
       adapter.handleOAuthCallback({
@@ -171,6 +179,8 @@ test("Facebook token exchange captures Meta error code, subcode, and fbtrace_id"
     (err: unknown) =>
       err instanceof Error &&
       err.message.includes("code 100/36008") &&
-      err.message.includes("fbtrace_id=A1b2C3trace")
+      err.message.includes("fbtrace_id=A1b2C3trace") &&
+      (err as { providerCode?: string; providerSubcode?: string }).providerCode === "100" &&
+      (err as { providerCode?: string; providerSubcode?: string }).providerSubcode === "36008"
   );
 });

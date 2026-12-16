@@ -172,7 +172,9 @@ test("Facebook callback forwards specific safe error reason and request_id inste
   t.mock.method(adapter, "listEligibleAccounts", async () => {
     throw new ProviderOAuthError(
       "meta_pages_permission_missing",
-      "Facebook did not grant pages_show_list."
+      "Facebook did not grant pages_show_list.",
+      "200",
+      "12345"
     );
   });
 
@@ -183,5 +185,7 @@ test("Facebook callback forwards specific safe error reason and request_id inste
   const location = new URL(response.headers.get("location")!);
   assert.equal(location.pathname, "/settings");
   assert.equal(location.searchParams.get("connection_error"), "meta_pages_permission_missing");
+  assert.equal(location.searchParams.get("error_code"), "200");
+  assert.equal(location.searchParams.get("error_subcode"), "12345");
   assert.match(location.searchParams.get("request_id") ?? "", /^req_[a-f0-9]+$/i);
 });

@@ -97,12 +97,21 @@ export interface SendResult {
 export class ProviderOAuthError extends Error {
   readonly reason: string;
   readonly safeMessage: string;
+  readonly providerCode?: string;
+  readonly providerSubcode?: string;
 
-  constructor(reason: string, safeMessage: string) {
+  constructor(
+    reason: string,
+    safeMessage: string,
+    providerCode?: string,
+    providerSubcode?: string
+  ) {
     super(safeMessage);
     this.name = "ProviderOAuthError";
     this.reason = reason;
     this.safeMessage = safeMessage;
+    this.providerCode = providerCode;
+    this.providerSubcode = providerSubcode;
   }
 }
 
