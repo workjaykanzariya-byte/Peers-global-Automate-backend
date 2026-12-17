@@ -60,4 +60,8 @@ jobs:
             git checkout main
             git pull origin main
             npm install
-            pm2 restart peers-backend
+            if pm2 describe peers-backend >/dev/null 2>&1; then
+              pm2 restart peers-backend --update-env
+            else
+              pm2 start npm --name peers-backend -- start
+            fi
