@@ -61,46 +61,54 @@ jobs:
             git pull origin main
             npm install
             port=$(node -r dotenv/config -p 'Number(process.env.PORT || 4000)')
-            if pm2 jlist | node -e '
-              const fs = require("fs");
-              const p = JSON.parse(fs.readFileSync(0,"utf8")).find(p => p.name === "peers-backend");
-              const e = p?.pm2_env;
-              if (!e || e.pm_cwd !== process.cwd() || e.restart_time < 10) process.exit(1);
-              const fd = fs.openSync(e.pm_err_log_path, "r");
-              const buf = Buffer.alloc(4096);
-              fs.readSync(fd, buf, 0, buf.length, Math.max(0,fs.fstatSync(fd).size-buf.length));
-              process.exit(buf.includes("EADDRINUSE") ? 0 : 1)'; then
-              pm2 stop peers-backend
-            fi
-            sleep 2
-            if curl -fsS --max-time 5 "http://127.0.0.1:$port/api/health" -o /dev/null; then
-              echo "Backend listener already healthy"
-              listener=$(ss -H -ltnp "sport = :$port" | sed -n 's/.*pid=\([0-9]*\).*/\1/p' | head -1)
-              echo "Backend listener PID: ${listener:-unknown}"
-              if [ -n "$listener" ]; then
-                if [ "$(readlink /proc/$listener/cwd)" = "$(pwd -P)" ]; then echo "Backend working directory matches"; fi
-                for depth in 1 2 3 4 5 6; do
-                  [ "$listener" -gt 1 ] || break
-                  echo "Backend ancestor $(ps -o comm= -p "$listener") PID $listener"
-                  listener=$(ps -o ppid= -p "$listener" | tr -d ' ')
-                done
+            listener_pid() {
+              ss -H -ltnp "sport = :$port" | sed -n 's/.*pid=\([0-9]*\).*/\1/p' | head -1
+            }
+            old=$(listener_pid)
+            if [ -n "$old" ]; then
+              [ "$(readlink /proc/$old/cwd)" = "$(pwd -P)" ] || { echo "Backend port belongs to another directory"; exit 1; }
+              child=$old
+              for depth in 1 2 3 4 5 6; do
+                owner=$(ps -o ppid= -p "$child" | tr -d ' ')
+                [ "$owner" -gt 1 ] || break
+                case "$(ps -o comm= -p "$owner")" in
+                  PM2*) break ;;
+                esac
+                child=$owner
+              done
+              home=$(ps -o args= -p "$owner" | sed -n 's/^PM2 .*God Daemon (\(.*\))$/\1/p')
+              if [ -z "$home" ] || [ "$(cat "$home/pm2.pid" 2>/dev/null)" != "$owner" ]; then
+                echo "Backend PM2 daemon has no matching active control socket."
+                exit 1
               fi
-              systemctl list-units --type=service --state=running --no-legend | awk '/peers|pm2|automate/ {print "Backend service candidate", $1}'
-              echo "Backend listener ownership must be verified before restart."
-              exit 1
+              export PM2_HOME="$home"
+              id=$(pm2 jlist | node -e '
+                const apps = JSON.parse(require("fs").readFileSync(0,"utf8"));
+                const app = apps.find(p => p.pid === Number(process.argv[1]) && p.pm2_env.pm_cwd === process.cwd());
+                if (!app) process.exit(1);
+                console.log(app.pm_id)' "$child")
+              echo "Backend PM2 owner verified"
+              pm2 restart "$id"
+            else
+              if pm2 describe peers-backend >/dev/null 2>&1; then
+                pm2 restart peers-backend
+              else
+                pm2 start npm --name peers-backend -- start
+              fi
             fi
-            pm2 restart peers-backend
-            for attempt in $(seq 1 6); do
+
+            for attempt in $(seq 1 12); do
               sleep 3
-              pid=$(pm2 pid peers-backend)
-              if [ -n "$pid" ] && [ "$pid" != 0 ] &&
+              pid=$(listener_pid)
+              if [ -n "$pid" ] && [ "$pid" != "$old" ] &&
+                 [ "$(readlink /proc/$pid/cwd)" = "$(pwd -P)" ] &&
                  curl -fsS --max-time 4 "http://127.0.0.1:$port/api/health" -o /dev/null; then
                 sleep 4
-                if [ "$(pm2 pid peers-backend)" = "$pid" ]; then
-                  echo "Backend is running and database health check passed."
+                if [ "$(listener_pid)" = "$pid" ]; then
+                  echo "Backend restarted and database health check passed."
                   exit 0
                 fi
               fi
             done
-            echo "Backend failed to stabilize. Check peers-backend logs on the server."
+            echo "Backend failed to stabilize. Check the server logs."
             exit 1
