@@ -93,7 +93,12 @@ function classifyMetaOAuthError(
 
   const traceSuffix = info.fbtraceId ? ` [fbtrace_id=${info.fbtraceId}]` : "";
   const codeSuffix = info.code !== undefined ? ` (code ${info.code}${info.errorSubcode !== undefined ? `/${info.errorSubcode}` : ""})` : "";
-  return new ProviderOAuthError(reason, `${step} failed${codeSuffix}: ${msg}${traceSuffix}`);
+  return new ProviderOAuthError(
+    reason,
+    `${step} failed${codeSuffix}: ${msg}${traceSuffix}`,
+    info.code !== undefined ? String(info.code) : undefined,
+    info.errorSubcode !== undefined ? String(info.errorSubcode) : undefined
+  );
 }
 
 function hasPagePublishTask(tasks?: string[]): boolean {

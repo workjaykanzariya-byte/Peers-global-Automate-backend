@@ -55,6 +55,8 @@ export async function GET(
   const redirectBase = process.env.FRONTEND_URL || process.env.NEXT_PUBLIC_APP_URL || request.nextUrl.origin;
   let reason = "failed";
   let providerName = "unknown";
+  let metaErrorCode: string | undefined;
+  let metaErrorSubcode: string | undefined;
   try {
     const { provider } = await context.params;
     providerName = provider;
@@ -96,6 +98,9 @@ export async function GET(
 
     if (errorParam) {
       reason = mapProviderErrorParam(errorParam);
+      if (errorCode && /^\d{1,10}$/.test(errorCode)) {
+        metaErrorCode = errorCode;
+      }
       console.warn("[OAuth Callback] Provider returned error query:", {
         requestId,
         provider,
@@ -137,6 +142,8 @@ export async function GET(
     } catch (providerErr) {
       if (providerErr instanceof ProviderOAuthError) {
         reason = providerErr.reason;
+        metaErrorCode = providerErr.providerCode;
+        metaErrorSubcode = providerErr.providerSubcode;
         throw new ApiError(502, "VALIDATION_ERROR", providerErr.safeMessage);
       }
       if (providerErr instanceof ApiError) {
@@ -313,12 +320,29 @@ export async function GET(
       return apiSuccess({ connectedAccounts, skippedCount }, requestId);
     }
 
-    return oauthReturn(clientPlatform, redirectBase, undefined, skippedCount);
+    const extraParams =
+      provider === "meta_facebook" &&
+      eligible.every((ext) => ext.accountType !== "facebook_page")
+        ? { facebook_pages: "0" }
+        : undefined;
+
+    return oauthReturn(
+      clientPlatform,
+      redirectBase,
+      undefined,
+      skippedCount,
+      undefined,
+      undefined,
+      undefined,
+      extraParams
+    );
   } catch (err) {
     console.error("[OAuth Callback] Error:", {
       requestId,
       provider: providerName,
       reason,
+      errorCode: metaErrorCode ?? null,
+      errorSubcode: metaErrorSubcode ?? null,
       message: err instanceof Error ? err.message : "Unknown error",
     });
     const response = apiError(err, requestId);
@@ -327,6 +351,14 @@ export async function GET(
     if (err instanceof ApiError && err.message.startsWith("Membership ended")) {
       reason = "membership";
     }
-    return oauthReturn(clientPlatform, redirectBase, reason, 0, requestId);
+    return oauthReturn(
+      clientPlatform,
+      redirectBase,
+      reason,
+      0,
+      requestId,
+      metaErrorCode,
+      metaErrorSubcode
+    );
   }
 }
