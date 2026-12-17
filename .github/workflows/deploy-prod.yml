@@ -60,6 +60,26 @@ jobs:
             git checkout main
             git pull origin main
             npm install
+            diagnose_backend() {
+              pm2 jlist | node -e '
+                const fs = require("fs");
+                for (const p of JSON.parse(fs.readFileSync(0,"utf8"))) {
+                  const env = p.pm2_env;
+                  if (p.name !== "peers-backend" && env.pm_cwd !== process.cwd()) continue;
+                  console.log("Backend PM2 status", p.name, env.status, "restarts", env.restart_time);
+                  if (p.name !== "peers-backend") continue;
+                  for (const path of [env.pm_err_log_path, env.pm_out_log_path]) {
+                    if (!path || !fs.existsSync(path)) continue;
+                    const fd = fs.openSync(path, "r");
+                    const buf = Buffer.alloc(16384);
+                    fs.readSync(fd, buf, 0, buf.length, Math.max(0,fs.fstatSync(fd).size-buf.length));
+                    fs.closeSync(fd);
+                    const codes = buf.toString().match(/EADDRINUSE|ECONNREFUSED|EACCES|ENOENT|EPIPE|ERR_[A-Z_]+|MODULE_NOT_FOUND|SyntaxError|TypeError|ReferenceError|Cannot find module|out of memory|tsx: not found|password authentication failed|permission denied|database system is starting up/gi);
+                    if (codes) console.log("Startup errors", [...new Set(codes)]);
+                  }
+                }'
+            }
+            diagnose_backend
             if pm2 describe peers-backend >/dev/null 2>&1; then
               pm2 restart peers-backend
             else
@@ -67,7 +87,7 @@ jobs:
             fi
 
             port=$(node -r dotenv/config -p 'Number(process.env.PORT || 4000)')
-            for attempt in $(seq 1 15); do
+            for attempt in $(seq 1 6); do
               sleep 3
               pid=$(pm2 pid peers-backend)
               if [ -n "$pid" ] && [ "$pid" != 0 ] &&
@@ -79,5 +99,6 @@ jobs:
                 fi
               fi
             done
+            diagnose_backend
             echo "Backend failed to stabilize. Check peers-backend logs on the server."
             exit 1
