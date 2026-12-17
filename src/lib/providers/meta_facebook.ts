@@ -144,6 +144,54 @@ async function fetchFacebookOAuth(
   }
 }
 
+// Some business logins grant individual Pages but return an empty /me/accounts.
+async function selectedFacebookPages(token: string, userId: string): Promise<ExternalAccount[]> {
+  const { appId, appSecret } = getMetaCredentials();
+  const debug = new URL(META_GRAPH_BASE + "/debug_token");
+  debug.searchParams.set("input_token", token);
+  const response = await fetch(debug.toString(), {
+    headers: { Authorization: "Bearer " + appId + "|" + appSecret },
+    signal: AbortSignal.timeout(5000),
+  });
+  if (!response.ok) return [];
+  const { data } = await response.json() as { data?: {
+    is_valid: boolean;
+    app_id: string;
+    user_id: string;
+    granular_scopes?: Array<{ scope: string; target_ids?: string[] }>;
+  } };
+  if (!data?.is_valid || data.app_id !== appId || data.user_id !== userId) return [];
+  const grants = data.granular_scopes ?? [];
+  const ids = [...new Set(grants.flatMap(grant =>
+    grant.scope === "pages_manage_posts" ? grant.target_ids ?? [] : []
+  ))].filter(id => /^\d+$/.test(id) && id !== userId && grants.every(grant =>
+    !["pages_show_list", "pages_read_engagement"].includes(grant.scope) ||
+    !grant.target_ids || grant.target_ids.includes(id)
+  ));
+  const pages: ExternalAccount[] = [];
+  for (let offset = 0; offset < ids.length; offset += 50) {
+    const batch = ids.slice(offset, offset + 50);
+    const url = new URL(META_GRAPH_BASE + "/");
+    url.searchParams.set("ids", batch.join(","));
+    url.searchParams.set("fields", "id,name,access_token");
+    const result = await fetch(url.toString(), {
+      headers: { Authorization: "Bearer " + token },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!result.ok) continue;
+    const nodes = await result.json();
+    for (const id of batch) {
+      const page = nodes?.[id];
+      if (page?.id !== id || !page.name || !page.access_token) continue;
+      pages.push({
+        accountType: "facebook_page", externalAccountId: id, handle: id,
+        displayName: page.name, providerAccessToken: page.access_token,
+      });
+    }
+  }
+  return pages;
+}
+
 export class MetaFacebookAdapter implements SocialProviderAdapter {
   providerKey = "meta_facebook";
   displayName = "Meta / Facebook Pages";
@@ -171,14 +219,13 @@ export class MetaFacebookAdapter implements SocialProviderAdapter {
       redirect_uri: redirectUri,
       state: ctx.state,
       response_type: "code",
-      display: "page",
+      auth_type: "rerequest",
     });
     if (process.env.FACEBOOK_CONFIG_ID) {
       params.set("config_id", process.env.FACEBOOK_CONFIG_ID);
       params.set("override_default_response_type", "true");
     } else {
       params.set("scope", FACEBOOK_SCOPES.join(","));
-      params.set("auth_type", "rerequest");
     }
 
     return {
@@ -594,11 +641,15 @@ export class MetaFacebookAdapter implements SocialProviderAdapter {
       }
     }
 
-    console.info("[Facebook OAuth] No Facebook Pages returned; staging personal profile only.", {
-      profileId: profileData.id,
-    });
-
-    return [{
+    if (permissions) {
+      try {
+        accounts.push(...await selectedFacebookPages(credential.accessToken, profileData.id));
+      } catch {
+        // Preserve identity-only selection if the optional lookup is unavailable.
+        console.warn("[Facebook OAuth] Selected Page lookup unavailable.");
+      }
+    }
+    return [...accounts, {
       externalAccountId: profileData.id,
       displayName: profileData.name,
       handle: profileData.id,

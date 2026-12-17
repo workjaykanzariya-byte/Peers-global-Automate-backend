@@ -184,3 +184,38 @@ test("Facebook token exchange captures Meta error code, subcode, and fbtrace_id"
       (err as { providerCode?: string; providerSubcode?: string }).providerSubcode === "36008"
   );
 });
+
+test("Business login recovers only granted Pages with their own tokens when /me/accounts is empty", async t => {
+  const env = process.env;
+  process.env = { ...env, META_APP_ID: "app", META_APP_SECRET: "test", FACEBOOK_CONFIG_ID: "config" };
+  t.after(() => { process.env = env; });
+  let owner = "123";
+  const scopes = ["pages_show_list", "pages_read_engagement", "pages_manage_posts"];
+  t.mock.method(globalThis, "fetch", async (input: string) => {
+    const url = new URL(input);
+    if (url.pathname.endsWith("/me")) return Response.json({ id: "123", name: "Profile" });
+    if (url.pathname.endsWith("/me/accounts")) return Response.json({ data: [] });
+    if (url.pathname.endsWith("/me/permissions")) return Response.json({
+      data: scopes.map(permission => ({ permission, status: "granted" })),
+    });
+    if (url.pathname.endsWith("/debug_token")) return Response.json({ data: {
+      is_valid: true, app_id: "app", user_id: owner,
+      granular_scopes: [
+        { scope: "pages_manage_posts", target_ids: ["1", "2", "3"] },
+        { scope: "pages_show_list", target_ids: ["1", "2"] },
+      ],
+    } });
+    assert.equal(url.searchParams.get("ids"), "1,2");
+    return Response.json({
+      "1": { id: "1", name: "Page", access_token: "page-token" },
+      "2": { id: "2", name: "Missing token" },
+    });
+  });
+  const adapter = new MetaFacebookAdapter();
+  const credential = { accessToken: "user-token", grantedScopes: scopes };
+  const accounts = await adapter.listEligibleAccounts(credential);
+  assert.deepEqual(accounts.map(a => a.externalAccountId), ["1", "123"]);
+  assert.equal(accounts[0].providerAccessToken, "page-token");
+  owner = "456";
+  assert.deepEqual((await adapter.listEligibleAccounts(credential)).map(a => a.accountType), ["facebook_profile"]);
+});
