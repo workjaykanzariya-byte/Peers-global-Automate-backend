@@ -60,4 +60,24 @@ jobs:
             git checkout main
             git pull origin main
             npm install
-            pm2 restart peers-backend
+            if pm2 describe peers-backend >/dev/null 2>&1; then
+              pm2 restart peers-backend
+            else
+              pm2 start npm --name peers-backend -- start
+            fi
+
+            port=$(node -r dotenv/config -p 'Number(process.env.PORT || 4000)')
+            for attempt in $(seq 1 15); do
+              sleep 3
+              pid=$(pm2 pid peers-backend)
+              if [ -n "$pid" ] && [ "$pid" != 0 ] &&
+                 curl -fsS --max-time 4 "http://127.0.0.1:$port/api/health" -o /dev/null; then
+                sleep 4
+                if [ "$(pm2 pid peers-backend)" = "$pid" ]; then
+                  echo "Backend is running and database health check passed."
+                  exit 0
+                fi
+              fi
+            done
+            echo "Backend failed to stabilize. Check peers-backend logs on the server."
+            exit 1
