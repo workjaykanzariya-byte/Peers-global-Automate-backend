@@ -60,8 +60,55 @@ jobs:
             git checkout main
             git pull origin main
             npm install
-            if pm2 describe peers-backend >/dev/null 2>&1; then
-              pm2 restart peers-backend --update-env
+            port=$(node -r dotenv/config -p 'Number(process.env.PORT || 4000)')
+            listener_pid() {
+              ss -H -ltnp "sport = :$port" | sed -n 's/.*pid=\([0-9]*\).*/\1/p' | head -1
+            }
+            old=$(listener_pid)
+            if [ -n "$old" ]; then
+              [ "$(readlink /proc/$old/cwd)" = "$(pwd -P)" ] || { echo "Backend port belongs to another directory"; exit 1; }
+              child=$old
+              for depth in 1 2 3 4 5 6; do
+                owner=$(ps -o ppid= -p "$child" | tr -d ' ')
+                [ "$owner" -gt 1 ] || break
+                case "$(ps -o comm= -p "$owner")" in
+                  PM2*) break ;;
+                esac
+                child=$owner
+              done
+              home=$(ps -o args= -p "$owner" | sed -n 's/^PM2 .*God Daemon (\(.*\))$/\1/p')
+              if [ -z "$home" ] || [ "$(cat "$home/pm2.pid" 2>/dev/null)" != "$owner" ]; then
+                echo "Backend PM2 daemon has no matching active control socket."
+                exit 1
+              fi
+              export PM2_HOME="$home"
+              id=$(pm2 jlist | node -e '
+                const apps = JSON.parse(require("fs").readFileSync(0,"utf8"));
+                const app = apps.find(p => p.pid === Number(process.argv[1]) && p.pm2_env.pm_cwd === process.cwd());
+                if (!app) process.exit(1);
+                console.log(app.pm_id)' "$child")
+              echo "Backend PM2 owner verified"
+              pm2 restart "$id"
             else
-              pm2 start npm --name peers-backend -- start
+              if pm2 describe peers-backend >/dev/null 2>&1; then
+                pm2 restart peers-backend
+              else
+                pm2 start npm --name peers-backend -- start
+              fi
             fi
+
+            for attempt in $(seq 1 12); do
+              sleep 3
+              pid=$(listener_pid)
+              if [ -n "$pid" ] && [ "$pid" != "$old" ] &&
+                 [ "$(readlink /proc/$pid/cwd)" = "$(pwd -P)" ] &&
+                 curl -fsS --max-time 4 "http://127.0.0.1:$port/api/health" -o /dev/null; then
+                sleep 4
+                if [ "$(listener_pid)" = "$pid" ]; then
+                  echo "Backend restarted and database health check passed."
+                  exit 0
+                fi
+              fi
+            done
+            echo "Backend failed to stabilize. Check the server logs."
+            exit 1
