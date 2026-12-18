@@ -153,20 +153,24 @@ async function selectedFacebookPages(token: string, userId: string): Promise<Ext
     headers: { Authorization: "Bearer " + appId + "|" + appSecret },
     signal: AbortSignal.timeout(5000),
   });
-  if (!response.ok) return [];
+  if (!response.ok) {
+    throw new Error(`Meta debug_token lookup failed (${response.status}).`);
+  }
   const { data } = await response.json() as { data?: {
     is_valid: boolean;
     app_id: string;
     user_id: string;
     granular_scopes?: Array<{ scope: string; target_ids?: string[] }>;
   } };
-  if (!data?.is_valid || data.app_id !== appId || data.user_id !== userId) return [];
+  if (!data?.is_valid || data.app_id !== appId || data.user_id !== userId) {
+    throw new Error("Meta returned invalid token metadata while resolving selected Pages.");
+  }
   const grants = data.granular_scopes ?? [];
   const ids = [...new Set(grants.flatMap(grant =>
     grant.scope === "pages_manage_posts" ? grant.target_ids ?? [] : []
   ))].filter(id => /^\d+$/.test(id) && id !== userId && grants.every(grant =>
     !["pages_show_list", "pages_read_engagement"].includes(grant.scope) ||
-    !grant.target_ids || grant.target_ids.includes(id)
+    !grant.target_ids?.length || grant.target_ids.includes(id)
   ));
   const pages: ExternalAccount[] = [];
   for (let offset = 0; offset < ids.length; offset += 50) {
@@ -178,7 +182,9 @@ async function selectedFacebookPages(token: string, userId: string): Promise<Ext
       headers: { Authorization: "Bearer " + token },
       signal: AbortSignal.timeout(5000),
     });
-    if (!result.ok) continue;
+    if (!result.ok) {
+      throw new Error(`Meta Page lookup failed (${result.status}).`);
+    }
     const nodes = await result.json();
     for (const id of batch) {
       const page = nodes?.[id];
@@ -642,12 +648,7 @@ export class MetaFacebookAdapter implements SocialProviderAdapter {
     }
 
     if (permissions) {
-      try {
-        accounts.push(...await selectedFacebookPages(credential.accessToken, profileData.id));
-      } catch {
-        // Preserve identity-only selection if the optional lookup is unavailable.
-        console.warn("[Facebook OAuth] Selected Page lookup unavailable.");
-      }
+      accounts.push(...await selectedFacebookPages(credential.accessToken, profileData.id));
     }
     return [...accounts, {
       externalAccountId: profileData.id,
