@@ -246,6 +246,7 @@ export class MetaFacebookAdapter implements SocialProviderAdapter {
       state: ctx.state,
       response_type: "code",
       auth_type: "rerequest",
+      display: "page",
     });
     if (process.env.FACEBOOK_CONFIG_ID) {
       params.set("config_id", process.env.FACEBOOK_CONFIG_ID);

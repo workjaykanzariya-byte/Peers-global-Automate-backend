@@ -173,7 +173,13 @@ export async function GET(
       await lockSocialWorkspace(tx, oauthState.workspaceId);
       const connectedAccounts = [];
       let skippedCount = 0;
+      const seenExternalIds = new Set<string>();
       for (const ext of eligible) {
+        if (seenExternalIds.has(ext.externalAccountId)) {
+          skippedCount++;
+          continue;
+        }
+        seenExternalIds.add(ext.externalAccountId);
         const capabilities = await adapter.getCapabilities(ext);
 
         const existing = await tx

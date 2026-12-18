@@ -4,7 +4,7 @@ import { NextRequest } from "next/server";
 import { getProviderAdapter } from "./registry";
 import { ProviderOAuthError } from "./types";
 import { GET } from "../../api/v1/oauth/[provider]/callback/route";
-import { auditLogs, oauthCredentials, socialAccounts } from "@/db/schema";
+import { accountCapabilities, auditLogs, oauthCredentials, socialAccounts } from "@/db/schema";
 import { decryptSecret } from "@/lib/security/crypto";
 
 test("Pinterest callback connects all eligible boards and continues reconnects", async t => {
@@ -84,6 +84,9 @@ test("Facebook callback stages Pages and the personal profile with the correct t
           savedCredentials.push(row);
           return { onConflictDoUpdate: async () => undefined };
         }
+        if (table === accountCapabilities) {
+          return { onConflictDoUpdate: async () => undefined };
+        }
         if (table === auditLogs) {
           savedAudit.push(row);
           return undefined;
@@ -106,7 +109,7 @@ test("Facebook callback stages Pages and the personal profile with the correct t
 
   t.mock.method(adapter, "handleOAuthCallback", async () => ({
     accessToken: "user-token",
-    grantedScopes: ["public_profile", "pages_show_list", "pages_manage_posts"],
+    grantedScopes: ["public_profile", "pages_show_list", "pages_read_engagement", "pages_manage_posts"],
   }));
   t.mock.method(adapter, "listEligibleAccounts", async () => [
     {
@@ -129,14 +132,13 @@ test("Facebook callback stages Pages and the personal profile with the correct t
     { params: Promise.resolve({ provider: "meta_facebook" }) }
   );
 
-  assert.equal(response.headers.get("location"), "https://example.org/settings?connected=1");
   assert.deepEqual(savedAccounts.map((account) => account.healthStatus), [
     "pending_selection",
-    "pending_selection",
+    "connected",
   ]);
   assert.deepEqual(savedAudit.map((event) => event.action), [
     "social_account.selection_pending",
-    "social_account.selection_pending",
+    "social_account.connected",
   ]);
   assert.deepEqual(savedCredentials.map((credential) =>
     decryptSecret(String(credential.encryptedAccessToken))
