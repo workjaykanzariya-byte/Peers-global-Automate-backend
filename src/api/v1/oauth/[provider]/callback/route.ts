@@ -151,8 +151,9 @@ export async function GET(
         throw providerErr;
       }
       reason = "provider_unavailable";
-      const msg =
-        providerErr instanceof Error
+      const msg = provider === "meta_facebook"
+        ? "Facebook could not complete the connection. Check Meta app credentials, redirect URI, token status, and granted Page permissions, then retry."
+        : providerErr instanceof Error
           ? providerErr.message
           : "Provider OAuth exchange failed.";
       throw new ApiError(502, "VALIDATION_ERROR", msg);
@@ -189,6 +190,7 @@ export async function GET(
 
         let accountId: string;
         const needsAccountSelection = provider === "meta_facebook" &&
+          ext.accountType === "facebook_page" &&
           (!existing.length || existing[0].healthStatus === "pending_selection");
         // Reuse the profile's workspace slot when its first board becomes available.
         if (!existing.length && provider === "pinterest" && ext.pinterestProfileId) {
@@ -343,7 +345,9 @@ export async function GET(
       reason,
       errorCode: metaErrorCode ?? null,
       errorSubcode: metaErrorSubcode ?? null,
-      message: err instanceof Error ? err.message : "Unknown error",
+      message: providerName === "meta_facebook"
+        ? (err instanceof ApiError ? err.message : "Facebook OAuth failed.")
+        : err instanceof Error ? err.message : "Unknown error",
     });
     const response = apiError(err, requestId);
     response.headers.set("Cache-Control", "no-store");

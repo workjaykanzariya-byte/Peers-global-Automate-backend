@@ -153,17 +153,26 @@ async function selectedFacebookPages(token: string, userId: string): Promise<Ext
     headers: { Authorization: "Bearer " + appId + "|" + appSecret },
     signal: AbortSignal.timeout(5000),
   });
-  if (!response.ok) {
-    throw new Error(`Meta debug_token lookup failed (${response.status}).`);
+  const debugBody = await response.json().catch(() => ({}));
+  const debugInfo = parseMetaGraphError(response.status, debugBody);
+  if (!response.ok || (debugBody as { error?: unknown }).error) {
+    throw classifyMetaOAuthError(
+      "Meta selected Page permission lookup",
+      debugInfo,
+      "meta_pages_failed"
+    );
   }
-  const { data } = await response.json() as { data?: {
+  const { data } = debugBody as { data?: {
     is_valid: boolean;
     app_id: string;
     user_id: string;
     granular_scopes?: Array<{ scope: string; target_ids?: string[] }>;
   } };
   if (!data?.is_valid || data.app_id !== appId || data.user_id !== userId) {
-    throw new Error("Meta returned invalid token metadata while resolving selected Pages.");
+    throw new ProviderOAuthError(
+      "meta_pages_failed",
+      "Meta could not validate the Facebook login token while resolving selected Pages. Reconnect and grant access to your Pages."
+    );
   }
   const grants = data.granular_scopes ?? [];
   const ids = [...new Set(grants.flatMap(grant =>
@@ -182,12 +191,23 @@ async function selectedFacebookPages(token: string, userId: string): Promise<Ext
       headers: { Authorization: "Bearer " + token },
       signal: AbortSignal.timeout(5000),
     });
-    if (!result.ok) {
-      throw new Error(`Meta Page lookup failed (${result.status}).`);
+    const nodes = await result.json().catch(() => ({}));
+    if (!result.ok || nodes?.error) {
+      throw classifyMetaOAuthError(
+        "Meta selected Page details lookup",
+        parseMetaGraphError(result.status, nodes),
+        "meta_pages_failed"
+      );
     }
-    const nodes = await result.json();
     for (const id of batch) {
       const page = nodes?.[id];
+      if (page?.error) {
+        throw classifyMetaOAuthError(
+          "Meta selected Page details lookup",
+          parseMetaGraphError(result.status, page),
+          "meta_pages_failed"
+        );
+      }
       if (page?.id !== id || !page.name || !page.access_token) continue;
       pages.push({
         accountType: "facebook_page", externalAccountId: id, handle: id,
