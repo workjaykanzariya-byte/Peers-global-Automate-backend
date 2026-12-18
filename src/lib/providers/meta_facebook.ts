@@ -182,38 +182,26 @@ async function selectedFacebookPages(token: string, userId: string): Promise<Ext
     !grant.target_ids?.length || grant.target_ids.includes(id)
   ));
   const pages: ExternalAccount[] = [];
-  for (let offset = 0; offset < ids.length; offset += 50) {
-    const batch = ids.slice(offset, offset + 50);
-    const url = new URL(META_GRAPH_BASE + "/");
-    url.searchParams.set("ids", batch.join(","));
+  for (const id of ids) {
+    const url = new URL(`${META_GRAPH_BASE}/${id}`);
     url.searchParams.set("fields", "id,name,access_token");
     const result = await fetch(url.toString(), {
       headers: { Authorization: "Bearer " + token },
       signal: AbortSignal.timeout(5000),
     });
-    const nodes = await result.json().catch(() => ({}));
-    if (!result.ok || nodes?.error) {
+    const page = await result.json().catch(() => ({}));
+    if (!result.ok || page?.error) {
       throw classifyMetaOAuthError(
         "Meta selected Page details lookup",
-        parseMetaGraphError(result.status, nodes),
+        parseMetaGraphError(result.status, page),
         "meta_pages_failed"
       );
     }
-    for (const id of batch) {
-      const page = nodes?.[id];
-      if (page?.error) {
-        throw classifyMetaOAuthError(
-          "Meta selected Page details lookup",
-          parseMetaGraphError(result.status, page),
-          "meta_pages_failed"
-        );
-      }
-      if (page?.id !== id || !page.name || !page.access_token) continue;
-      pages.push({
-        accountType: "facebook_page", externalAccountId: id, handle: id,
-        displayName: page.name, providerAccessToken: page.access_token,
-      });
-    }
+    if (page?.id !== id || !page.name || !page.access_token) continue;
+    pages.push({
+      accountType: "facebook_page", externalAccountId: id, handle: id,
+      displayName: page.name, providerAccessToken: page.access_token,
+    });
   }
   return pages;
 }
