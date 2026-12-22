@@ -80,6 +80,7 @@ export async function POST(
         customCopy: postVariants.customCopy,
         mediaAssetIds: postVariants.mediaAssetIds,
         instagramFormat: postVariants.instagramFormat,
+        youtubePostType: postVariants.youtubePostType,
         targetStatus: postVariants.targetStatus,
         externalPostId: postVariants.externalPostId,
         socialAccountId: socialAccounts.id,
@@ -88,6 +89,7 @@ export async function POST(
         displayName: socialAccounts.displayName,
         handle: socialAccounts.handle,
         accountType: socialAccounts.accountType,
+        authMethod: socialAccounts.authMethod,
         canPublish: accountCapabilities.canPublish,
       })
       .from(postVariants)
@@ -245,6 +247,7 @@ export async function POST(
           displayName: v.displayName,
           handle: v.handle,
           accountType: v.accountType,
+          authMethod: v.authMethod === "instagram_login" || v.authMethod === "facebook_login" ? v.authMethod : undefined,
         },
         {
           text: v.customCopy ?? post.sharedCopy,
@@ -252,6 +255,7 @@ export async function POST(
           workspaceId: ctx.workspaceId,
           mediaUrls: mediaRows.map((m) => m.url),
           instagramFormat: v.instagramFormat as "post" | "reel" | "story" | undefined,
+          youtubePostType: (v.youtubePostType ?? "video") as "video" | "community",
           accessToken,
           privacyStatus,
         },

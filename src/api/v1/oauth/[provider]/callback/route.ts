@@ -136,6 +136,7 @@ export async function GET(
         state,
         redirectUri: oauthState.redirectUri,
         codeVerifier: oauthState.codeVerifier ?? undefined,
+        authMethod: oauthState.authMethod === "facebook_login" ? "facebook_login" : "instagram_login",
       });
 
       eligible = await adapter.listEligibleAccounts(credential);
@@ -195,9 +196,9 @@ export async function GET(
           .limit(1);
 
         let accountId: string;
-        const needsAccountSelection = provider === "meta_facebook" &&
+        const needsAccountSelection = (provider === "instagram" && (!existing.length || existing[0].healthStatus === "pending_selection")) || (provider === "meta_facebook" &&
           ext.accountType === "facebook_page" &&
-          (!existing.length || existing[0].healthStatus === "pending_selection");
+          (!existing.length || existing[0].healthStatus === "pending_selection"));
         // Reuse the profile's workspace slot when its first board becomes available.
         if (!existing.length && provider === "pinterest" && ext.pinterestProfileId) {
           const [profile] = await tx.select({
@@ -222,6 +223,9 @@ export async function GET(
               displayName: ext.displayName,
               handle: ext.handle,
               avatarUrl: ext.avatarUrl ?? null,
+              authMethod: ext.authMethod ?? oauthState.authMethod ?? null,
+              linkedPageId: ext.linkedPageId ?? null,
+              pendingExpiresAt: needsAccountSelection ? new Date(Date.now() + 15 * 60 * 1000) : null,
               healthStatus: needsAccountSelection ? "pending_selection" : "connected",
               grantedScopes: credential.grantedScopes,
               tokenExpiresAt: credential.expiresAt ?? null,
@@ -239,6 +243,9 @@ export async function GET(
               handle: ext.handle,
               avatarUrl: ext.avatarUrl ?? null,
               accountType: ext.accountType,
+              authMethod: ext.authMethod ?? oauthState.authMethod ?? null,
+              linkedPageId: ext.linkedPageId ?? null,
+              pendingExpiresAt: needsAccountSelection ? new Date(Date.now() + 15 * 60 * 1000) : null,
               healthStatus: needsAccountSelection ? "pending_selection" : "connected",
               grantedScopes: credential.grantedScopes,
               tokenExpiresAt: credential.expiresAt ?? null,

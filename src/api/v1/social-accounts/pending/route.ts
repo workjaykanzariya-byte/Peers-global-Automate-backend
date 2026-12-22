@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, gt } from "drizzle-orm";
 import { NextRequest } from "next/server";
 import { getDb } from "@/db";
 import { socialAccounts } from "@/db/schema";
@@ -19,11 +19,15 @@ export async function GET(request: NextRequest) {
         handle: socialAccounts.handle,
         avatarUrl: socialAccounts.avatarUrl,
         accountType: socialAccounts.accountType,
+        authMethod: socialAccounts.authMethod,
+        linkedPageId: socialAccounts.linkedPageId,
+        pendingExpiresAt: socialAccounts.pendingExpiresAt,
       })
       .from(socialAccounts)
       .where(and(
         eq(socialAccounts.workspaceId, ctx.workspaceId),
-        eq(socialAccounts.healthStatus, "pending_selection")
+        eq(socialAccounts.healthStatus, "pending_selection"),
+        gt(socialAccounts.pendingExpiresAt, new Date())
       ));
     return apiSuccess({ accounts }, requestId);
   } catch (err) {

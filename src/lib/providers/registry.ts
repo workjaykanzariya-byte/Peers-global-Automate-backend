@@ -7,6 +7,7 @@ import { MetaFacebookAdapter } from "./meta_facebook";
 import { LinkedInAdapter } from "./linkedin";
 import { UnityAppAdapter } from "./unity_app";
 import { XAdapter } from "./x";
+import { GoogleBusinessAdapter } from "./google_business";
 import { SocialProviderAdapter } from "./types";
 
 export interface ProviderCatalogEntry {
@@ -92,6 +93,23 @@ export const PROVIDER_CATALOG: ProviderCatalogEntry[] = [
     docsUrl: "https://developers.google.com/youtube/v3",
   },
   {
+    key: "google_business",
+    name: "Google Business Profile",
+    isSandbox: false,
+    configured: Boolean(
+      process.env.GOOGLE_BUSINESS_CLIENT_ID &&
+        process.env.GOOGLE_BUSINESS_CLIENT_SECRET
+    ),
+    requiredEnvVars: [
+      "GOOGLE_BUSINESS_CLIENT_ID",
+      "GOOGLE_BUSINESS_CLIENT_SECRET",
+      "GOOGLE_BUSINESS_REDIRECT_URI",
+      "GOOGLE_BUSINESS_SCOPES",
+    ],
+    potentialCoverage: ["Locations"],
+    docsUrl: "https://developers.google.com/my-business",
+  },
+  {
     key: "unity_app",
     name: "Peers Global Unity",
     isSandbox: false,
@@ -114,6 +132,7 @@ const ADAPTERS: Record<string, SocialProviderAdapter> = {
   linkedin: new LinkedInAdapter(),
   x: new XAdapter(),
   pinterest: new PinterestAdapter(),
+  google_business: new GoogleBusinessAdapter(),
   unity_app: new UnityAppAdapter(),
 };
 
@@ -129,10 +148,17 @@ export function getProviderCatalogEntry(
   const entry = PROVIDER_CATALOG.find((p) => p.key === providerKey);
   if (!entry) return null;
   const adapter = ADAPTERS[entry.key] ?? null;
+  const envConfigured =
+    entry.key === "google_business"
+      ? Boolean(
+          process.env.GOOGLE_BUSINESS_CLIENT_ID &&
+            process.env.GOOGLE_BUSINESS_CLIENT_SECRET
+        )
+      : entry.configured;
   return {
     ...entry,
     adapterAvailable: Boolean(adapter),
-    configured: Boolean(adapter) && entry.configured,
+    configured: Boolean(adapter) && envConfigured,
     supportedActions: {
       oauth: Boolean(adapter),
       publish: Boolean(adapter?.publish),

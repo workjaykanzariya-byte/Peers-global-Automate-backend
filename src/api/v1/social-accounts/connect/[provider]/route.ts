@@ -16,6 +16,7 @@ import {
 import { ProviderOAuthError } from "@/lib/providers/types";
 import { recordAuditEvent } from "@/lib/audit";
 import { oauthClient } from "@/lib/auth/oauth-return";
+import { z } from "zod";
 
 export async function POST(
   request: NextRequest,
@@ -24,6 +25,13 @@ export async function POST(
   const requestId = createRequestId();
   try {
     const { provider } = await context.params;
+    let authMethod: "instagram_login" | "facebook_login" | undefined;
+    if (provider === "instagram") {
+      const body = await request.json().catch(() => ({}));
+      const parsed = z.object({ authMethod: z.enum(["instagram_login", "facebook_login"]) }).safeParse(body);
+      if (!parsed.success) throw new ApiError(422, "VALIDATION_ERROR", "Choose instagram_login or facebook_login.");
+      authMethod = parsed.data.authMethod;
+    }
     const db = await getDb();
     const ctx = await requireWorkspaceContext(request, db, "social.manage");
 
@@ -61,6 +69,7 @@ export async function POST(
       workspaceId: ctx.workspaceId,
       userId: ctx.userId,
       providerKey: provider,
+      authMethod,
       state,
       codeVerifier,
       redirectUri,
@@ -76,6 +85,7 @@ export async function POST(
         state,
         redirectUri,
         codeVerifier,
+        authMethod,
       });
     } catch (err) {
       if (err instanceof ProviderOAuthError) {

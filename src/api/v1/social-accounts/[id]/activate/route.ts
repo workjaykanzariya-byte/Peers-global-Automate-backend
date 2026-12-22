@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, gt } from "drizzle-orm";
 import { NextRequest } from "next/server";
 import { getDb } from "@/db";
 import { accountCapabilities, socialAccounts } from "@/db/schema";
@@ -44,11 +44,12 @@ export async function POST(
     await db.transaction(async (tx) => {
       const [activated] = await tx
         .update(socialAccounts)
-        .set({ healthStatus: "connected", updatedAt: new Date() })
+        .set({ healthStatus: "connected", pendingExpiresAt: null, updatedAt: new Date() })
         .where(and(
           eq(socialAccounts.id, id),
           eq(socialAccounts.workspaceId, ctx.workspaceId),
-          eq(socialAccounts.healthStatus, "pending_selection")
+          eq(socialAccounts.healthStatus, "pending_selection"),
+          gt(socialAccounts.pendingExpiresAt, new Date())
         ))
         .returning({ id: socialAccounts.id });
       if (!activated) throw new ApiError(409, "CONFLICT", "This account was already selected or removed.");

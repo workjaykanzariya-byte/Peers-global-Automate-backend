@@ -85,6 +85,12 @@ export class InstagramAdapter implements SocialProviderAdapter {
   async beginOAuth(ctx: OAuthContext): Promise<AuthorizationUrl> {
     const { appId } = getMetaCredentials();
     const redirectUri = process.env.INSTAGRAM_REDIRECT_URI || ctx.redirectUri;
+    if (ctx.authMethod === "instagram_login") {
+      const instagramId = process.env.INSTAGRAM_CLIENT_ID;
+      if (!instagramId || !process.env.INSTAGRAM_CLIENT_SECRET) throw new Error("INSTAGRAM_CLIENT_ID and INSTAGRAM_CLIENT_SECRET are required for Instagram Login.");
+      const params = new URLSearchParams({ client_id: instagramId, redirect_uri: redirectUri, response_type: "code", scope: "instagram_business_basic,instagram_business_content_publishing", state: ctx.state, enable_fb_login: "0" });
+      return { url: `https://www.instagram.com/oauth/authorize?${params}`, state: ctx.state, usesPkce: false };
+    }
     const configId =
       process.env.INSTAGRAM_CONFIG_ID || process.env.META_CONFIG_ID;
     const params = new URLSearchParams({
@@ -113,6 +119,22 @@ export class InstagramAdapter implements SocialProviderAdapter {
     const { appId, appSecret } = getMetaCredentials();
     const redirectUri =
       process.env.INSTAGRAM_REDIRECT_URI || params.redirectUri;
+
+    if (params.authMethod === "instagram_login") {
+      const clientId = process.env.INSTAGRAM_CLIENT_ID;
+      const clientSecret = process.env.INSTAGRAM_CLIENT_SECRET;
+      if (!clientId || !clientSecret) throw new Error("Instagram Login credentials are not configured.");
+      const body = new URLSearchParams({ client_id: clientId, client_secret: clientSecret, grant_type: "authorization_code", redirect_uri: redirectUri, code: params.code });
+      const shortResponse = await fetchWithRetry("https://api.instagram.com/oauth/access_token", { method: "POST", body });
+      const short = await shortResponse.json() as { access_token?: string; expires_in?: number; error_message?: string };
+      if (!shortResponse.ok || !short.access_token) throw new Error(short.error_message || "Instagram code exchange failed.");
+      const longUrl = new URL("https://graph.instagram.com/v23.0/access_token");
+      longUrl.search = new URLSearchParams({ grant_type: "ig_exchange_token", client_secret: clientSecret, access_token: short.access_token }).toString();
+      const longResponse = await fetchWithRetry(longUrl.toString());
+      const long = await longResponse.json() as { access_token?: string; expires_in?: number; error?: { message?: string } };
+      if (!longResponse.ok || !long.access_token) throw new Error(long.error?.message || "Instagram long-lived token exchange failed.");
+      return { accessToken: long.access_token, expiresAt: long.expires_in ? new Date(Date.now() + long.expires_in * 1000) : undefined, grantedScopes: ["instagram_business_basic", "instagram_business_content_publishing"] };
+    }
 
     const tokenUrl = new URL(`${META_GRAPH_BASE}/oauth/access_token`);
     tokenUrl.searchParams.set("client_id", appId);
@@ -164,7 +186,15 @@ export class InstagramAdapter implements SocialProviderAdapter {
     };
   }
 
-  async refreshToken(refreshToken: string): Promise<CredentialResult> {
+  async refreshToken(refreshToken: string, authMethod?: string): Promise<CredentialResult> {
+    if (authMethod === "instagram_login") {
+      const url = new URL("https://graph.instagram.com/v23.0/refresh_access_token");
+      url.search = new URLSearchParams({ grant_type: "ig_refresh_token", access_token: refreshToken }).toString();
+      const response = await fetchWithRetry(url.toString());
+      const data = await response.json() as { access_token?: string; expires_in?: number; error?: { message?: string } };
+      if (!response.ok || !data.access_token) throw new Error(data.error?.message || "Instagram token refresh failed.");
+      return { accessToken: data.access_token, expiresAt: data.expires_in ? new Date(Date.now() + data.expires_in * 1000) : undefined, grantedScopes: ["instagram_business_basic", "instagram_business_content_publishing"] };
+    }
     const { appId, appSecret } = getMetaCredentials();
     const url = new URL(`${META_GRAPH_BASE}/oauth/access_token`);
     url.searchParams.set("grant_type", "fb_exchange_token");
@@ -197,10 +227,20 @@ export class InstagramAdapter implements SocialProviderAdapter {
   async listEligibleAccounts(
     credential: CredentialResult
   ): Promise<ExternalAccount[]> {
+    if (credential.grantedScopes.includes("instagram_business_basic")) {
+      const profileUrl = new URL("https://graph.instagram.com/v23.0/me");
+      profileUrl.search = new URLSearchParams({ fields: "user_id,username,account_type,profile_picture_url", access_token: credential.accessToken }).toString();
+      const profileResponse = await fetchWithRetry(profileUrl.toString());
+      const profile = await profileResponse.json() as { user_id?: string; username?: string; account_type?: string; profile_picture_url?: string; error?: { message?: string } };
+      if (!profileResponse.ok || !profile.user_id) throw new Error(profile.error?.message || "Could not retrieve Instagram profile.");
+      const type = (profile.account_type || "").toUpperCase();
+      if (type && type !== "BUSINESS" && type !== "CREATOR") throw new Error("Only Instagram Business and Creator accounts are supported.");
+      return [{ externalAccountId: profile.user_id, displayName: profile.username || profile.user_id, handle: profile.username ? `@${profile.username}` : profile.user_id, avatarUrl: profile.profile_picture_url, accountType: type === "CREATOR" ? "instagram_creator" : "instagram_business", authMethod: "instagram_login" }];
+    }
     const url = new URL(`${META_GRAPH_BASE}/me/accounts`);
     url.searchParams.set(
       "fields",
-      "id,name,instagram_business_account{id,username,name,profile_picture_url}"
+      "id,name,access_token,instagram_business_account{id,username,name,profile_picture_url,account_type}"
     );
     url.searchParams.set("access_token", credential.accessToken);
 
@@ -209,11 +249,13 @@ export class InstagramAdapter implements SocialProviderAdapter {
       data?: Array<{
         id: string;
         name: string;
+        access_token?: string;
         instagram_business_account?: {
           id: string;
           username?: string;
           name?: string;
           profile_picture_url?: string;
+          account_type?: string;
         };
       }>;
       error?: { message?: string };
@@ -225,11 +267,6 @@ export class InstagramAdapter implements SocialProviderAdapter {
       );
     }
 
-    console.log(
-      "[Instagram OAuth] /me/accounts response:",
-      JSON.stringify(data)
-    );
-
     const accounts: ExternalAccount[] = [];
     for (const page of data.data ?? []) {
       const ig = page.instagram_business_account;
@@ -239,7 +276,10 @@ export class InstagramAdapter implements SocialProviderAdapter {
         displayName: ig.name || ig.username || page.name,
         handle: ig.username ? `@${ig.username}` : ig.id,
         avatarUrl: ig.profile_picture_url,
-        accountType: "instagram_business",
+        providerAccessToken: page.access_token,
+        accountType: (ig.account_type || "").toUpperCase() === "CREATOR" ? "instagram_creator" : "instagram_business",
+        authMethod: "facebook_login",
+        linkedPageId: page.id,
       });
     }
     if (accounts.length === 0) {
@@ -326,8 +366,9 @@ export class InstagramAdapter implements SocialProviderAdapter {
       containerParams.set("image_url", mediaUrl);
     }
 
+    const graphBase = account.authMethod === "instagram_login" ? "https://graph.instagram.com/v23.0" : META_GRAPH_BASE;
     const containerRes = await fetchWithRetry(
-      `${META_GRAPH_BASE}/${account.externalAccountId}/media`,
+      `${graphBase}/${account.externalAccountId}/media`,
       {
         method: "POST",
         body: containerParams,
@@ -353,7 +394,7 @@ export class InstagramAdapter implements SocialProviderAdapter {
       let ready = false;
       for (let attempt = 0; attempt < 12; attempt++) {
         if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 5000));
-        const statusUrl = new URL(`${META_GRAPH_BASE}/${containerData.id}`);
+        const statusUrl = new URL(`${graphBase}/${containerData.id}`);
         statusUrl.search = new URLSearchParams({
           fields: "status_code,status",
           access_token: token,
@@ -401,7 +442,7 @@ export class InstagramAdapter implements SocialProviderAdapter {
     });
 
     const publishRes = await fetchWithRetry(
-      `${META_GRAPH_BASE}/${account.externalAccountId}/media_publish`,
+      `${graphBase}/${account.externalAccountId}/media_publish`,
       {
         method: "POST",
         body: publishParams,
