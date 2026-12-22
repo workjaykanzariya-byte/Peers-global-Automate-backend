@@ -115,6 +115,7 @@ export async function POST(request: NextRequest) {
             workspaceId: ctx.workspaceId,
             mediaUrls: mediaRows.map((m) => m.url),
             instagramFormat: variantRow.instagramFormat as "post" | "reel" | "story" | undefined,
+            youtubePostType: (variantRow.youtubePostType ?? "video") as "video" | "community",
             accessToken,
           },
           job.idempotencyKey

@@ -24,6 +24,7 @@ const createPostSchema = z.object({
         customCopy: z.string().max(5000).optional(),
         mediaAssetIds: z.array(z.string().uuid()).default([]),
         instagramFormat: z.enum(["post", "reel", "story"]).optional(),
+        youtubePostType: z.enum(["video", "community"]).default("video"),
       })
     )
     .min(1),
@@ -50,6 +51,7 @@ export async function GET(request: NextRequest) {
             customCopy: postVariants.customCopy,
             mediaAssetIds: postVariants.mediaAssetIds,
             instagramFormat: postVariants.instagramFormat,
+            youtubePostType: postVariants.youtubePostType,
             targetStatus: postVariants.targetStatus,
             externalPostId: postVariants.externalPostId,
             lastError: postVariants.lastError,
@@ -104,6 +106,9 @@ export async function POST(request: NextRequest) {
       if (variant.instagramFormat && validAccounts.find((account) => account.id === variant.socialAccountId)?.providerKey !== "instagram") {
         throw new ApiError(422, "VALIDATION_ERROR", "Instagram format can only be set for Instagram accounts.");
       }
+      if (Object.hasOwn(variant, "youtubePostType") && validAccounts.find((account) => account.id === variant.socialAccountId)?.providerKey !== "youtube") {
+        throw new ApiError(422, "VALIDATION_ERROR", "YouTube post type can only be set for YouTube accounts.");
+      }
     }
 
     const [createdPost] = await db
@@ -130,6 +135,7 @@ export async function POST(request: NextRequest) {
           customCopy: v.customCopy ?? null,
           mediaAssetIds: v.mediaAssetIds,
           instagramFormat: v.instagramFormat ?? null,
+          youtubePostType: v.youtubePostType,
           targetStatus: "DRAFT",
         })
         .returning();

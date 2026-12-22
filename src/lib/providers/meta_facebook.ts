@@ -704,10 +704,30 @@ export class MetaFacebookAdapter implements SocialProviderAdapter {
       };
     }
 
-    const mediaUrl = payload.mediaUrls?.[0];
+    const rawMediaUrl = payload.mediaUrls?.[0];
+    let mediaUrl = rawMediaUrl;
+    if (rawMediaUrl?.startsWith("/uploads/")) {
+      const mediaBase = process.env.PUBLIC_MEDIA_BASE_URL || process.env.NEXT_PUBLIC_APP_URL;
+      if (mediaBase) {
+        try {
+          mediaUrl = new URL(rawMediaUrl, mediaBase).toString();
+        } catch {
+          mediaUrl = undefined;
+        }
+      }
+    }
     const isVideo = payload.mediaMimeTypes[0]?.startsWith("video/");
 
-    if (mediaUrl && /^https?:\/\//i.test(mediaUrl)) {
+    if (rawMediaUrl && (!mediaUrl || !/^https?:\/\//i.test(mediaUrl))) {
+      return {
+        status: "FAILED",
+        errorCode: "PUBLIC_MEDIA_URL_REQUIRED",
+        errorMessage: "Facebook requires a publicly accessible media URL. Configure PUBLIC_MEDIA_BASE_URL or NEXT_PUBLIC_APP_URL for uploaded media.",
+        retryable: false,
+      };
+    }
+
+    if (mediaUrl) {
       const endpoint = isVideo ? "videos" : "photos";
       const body = new URLSearchParams({
         access_token: pageToken,

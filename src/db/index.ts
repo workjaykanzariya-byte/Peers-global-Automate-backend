@@ -177,6 +177,7 @@ CREATE TABLE IF NOT EXISTS oauth_states (
   workspace_id UUID NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
   user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   provider_key TEXT NOT NULL,
+  auth_method TEXT,
   state TEXT NOT NULL UNIQUE,
   code_verifier TEXT,
   redirect_uri TEXT NOT NULL,
@@ -185,6 +186,7 @@ CREATE TABLE IF NOT EXISTS oauth_states (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 ALTER TABLE oauth_states ADD COLUMN IF NOT EXISTS client_platform TEXT NOT NULL DEFAULT 'web';
+ALTER TABLE oauth_states ADD COLUMN IF NOT EXISTS auth_method TEXT;
 
 CREATE TABLE IF NOT EXISTS social_accounts (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -195,6 +197,9 @@ CREATE TABLE IF NOT EXISTS social_accounts (
   handle TEXT NOT NULL,
   avatar_url TEXT,
   account_type TEXT NOT NULL DEFAULT 'page',
+  auth_method TEXT,
+  linked_page_id TEXT,
+  pending_expires_at TIMESTAMPTZ,
   health_status TEXT NOT NULL DEFAULT 'connected',
   granted_scopes JSONB NOT NULL DEFAULT '[]'::jsonb,
   token_expires_at TIMESTAMPTZ,
@@ -203,6 +208,9 @@ CREATE TABLE IF NOT EXISTS social_accounts (
   UNIQUE (workspace_id, provider_key, external_account_id)
 );
 CREATE INDEX IF NOT EXISTS social_accounts_ws_idx ON social_accounts(workspace_id);
+ALTER TABLE social_accounts ADD COLUMN IF NOT EXISTS auth_method TEXT;
+ALTER TABLE social_accounts ADD COLUMN IF NOT EXISTS linked_page_id TEXT;
+ALTER TABLE social_accounts ADD COLUMN IF NOT EXISTS pending_expires_at TIMESTAMPTZ;
 
 CREATE TABLE IF NOT EXISTS oauth_credentials (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -273,6 +281,7 @@ CREATE TABLE IF NOT EXISTS post_variants (
 );
 CREATE INDEX IF NOT EXISTS post_variants_ws_idx ON post_variants(workspace_id);
 ALTER TABLE post_variants ADD COLUMN IF NOT EXISTS instagram_format TEXT;
+ALTER TABLE post_variants ADD COLUMN IF NOT EXISTS youtube_post_type TEXT NOT NULL DEFAULT 'video';
 
 CREATE TABLE IF NOT EXISTS publish_jobs (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

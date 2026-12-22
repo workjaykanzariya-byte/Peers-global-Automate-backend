@@ -20,6 +20,7 @@ const updatePostSchema = z.object({
     customCopy: z.string().max(5000).optional(),
     mediaAssetIds: z.array(z.string().uuid()).default([]),
     instagramFormat: z.enum(["post", "reel", "story"]).optional(),
+    youtubePostType: z.enum(["video", "community"]).default("video"),
   })).min(1).optional(),
 });
 
@@ -87,6 +88,9 @@ export async function PATCH(
         if (variant.instagramFormat && accounts.find((account) => account.id === variant.socialAccountId)?.providerKey !== "instagram") {
           throw new ApiError(422, "VALIDATION_ERROR", "Instagram format can only be set for Instagram accounts.");
         }
+        if (Object.hasOwn(variant, "youtubePostType") && accounts.find((account) => account.id === variant.socialAccountId)?.providerKey !== "youtube") {
+          throw new ApiError(422, "VALIDATION_ERROR", "YouTube post type can only be set for YouTube accounts.");
+        }
       }
       const mediaIds = [...new Set(input.variants.flatMap((variant) => variant.mediaAssetIds))];
       if (mediaIds.length > 0) {
@@ -113,6 +117,7 @@ export async function PATCH(
           customCopy: variant.customCopy ?? null,
           mediaAssetIds: variant.mediaAssetIds,
           instagramFormat: variant.instagramFormat ?? null,
+          youtubePostType: variant.youtubePostType,
           targetStatus: "DRAFT",
         })));
       }

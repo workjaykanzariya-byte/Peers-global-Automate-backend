@@ -17,6 +17,7 @@ import {
 
 const YOUTUBE_MAX_DESCRIPTION = 5000;
 const YOUTUBE_SCOPES = [
+  "https://www.googleapis.com/auth/youtube",
   "https://www.googleapis.com/auth/youtube.readonly",
   "https://www.googleapis.com/auth/youtube.upload",
 ];
@@ -322,15 +323,16 @@ export class YouTubeAdapter implements SocialProviderAdapter {
     post: PostPayload
   ): Promise<ValidationResult> {
     const errors: string[] = [];
+    const postType = post.youtubePostType ?? "video";
     if (!post.text || post.text.trim().length === 0) {
-      errors.push("YouTube video title/description cannot be empty.");
+      errors.push(postType === "community" ? "YouTube Community post text cannot be empty." : "YouTube video title/description cannot be empty.");
     }
     if (post.text.length > YOUTUBE_MAX_DESCRIPTION) {
       errors.push(
         `YouTube description exceeds ${YOUTUBE_MAX_DESCRIPTION} characters.`
       );
     }
-    if (!post.mediaMimeTypes.includes("video/mp4")) {
+    if (postType === "video" && !post.mediaMimeTypes.includes("video/mp4")) {
       errors.push("YouTube requires an attached video/mp4 file.");
     }
     return { valid: errors.length === 0, errors };
@@ -357,6 +359,21 @@ export class YouTubeAdapter implements SocialProviderAdapter {
         errorMessage: "Missing YouTube OAuth access token. Reconnect YouTube in Settings.",
         retryable: false,
       };
+    }
+
+    if ((post.youtubePostType ?? "video") === "community") {
+      const response = await fetch("https://www.googleapis.com/youtube/v3/posts?part=snippet", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${post.accessToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ snippet: { text: post.text } }),
+      });
+      const result = await response.json().catch(() => ({})) as { id?: string; error?: { message?: string; errors?: Array<{ reason?: string }> } };
+      if (!response.ok || !result.id) {
+        const reason = result.error?.errors?.[0]?.reason?.toLowerCase();
+        const pilot = response.status === 403 || response.status === 404 || reason?.includes("accessnotconfigured");
+        return { status: pilot ? "NOT_SUPPORTED" : "FAILED", errorCode: pilot ? "NOT_SUPPORTED" : "PROVIDER_ERROR", errorMessage: pilot ? "YouTube Community posts require YouTube Data API Posts pilot access for this Google Cloud project and channel." : `YouTube Community post failed (${response.status}): ${result.error?.message ?? "Provider rejected the request."}`, retryable: response.status >= 500 || response.status === 429 };
+      }
+      return { status: "PUBLISHED", externalPostId: result.id };
     }
 
     const videoUrl = (post.mediaUrls ?? []).find((u) => u.startsWith("/uploads/"));

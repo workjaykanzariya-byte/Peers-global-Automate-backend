@@ -49,6 +49,12 @@ export async function POST(
       throw new ApiError(422, "VALIDATION_ERROR", "Create a public Pinterest board and reconnect before scheduling.");
     }
 
+    const [community] = await db.select({ id: postVariants.id }).from(postVariants)
+      .innerJoin(socialAccounts, eq(postVariants.socialAccountId, socialAccounts.id))
+      .where(and(eq(postVariants.postId, postId), eq(socialAccounts.providerKey, "youtube"), eq(postVariants.youtubePostType, "community")))
+      .limit(1);
+    if (community) throw new ApiError(422, "VALIDATION_ERROR", "YouTube Community posts publish immediately and cannot be scheduled.");
+
     await db
       .update(posts)
       .set({

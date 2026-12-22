@@ -15,6 +15,7 @@ export interface OAuthContext {
   state: string;
   redirectUri: string;
   codeVerifier?: string;
+  authMethod?: "instagram_login" | "facebook_login";
 }
 
 export interface AuthorizationUrl {
@@ -28,6 +29,7 @@ export interface OAuthCallbackParams {
   state: string;
   redirectUri: string;
   codeVerifier?: string;
+  authMethod?: "instagram_login" | "facebook_login";
 }
 
 export interface CredentialResult {
@@ -46,12 +48,15 @@ export interface ExternalAccount {
   avatarUrl?: string;
   accountType: string;
   tasks?: string[];
+  linkedPageId?: string;
+  authMethod?: "instagram_login" | "facebook_login";
 }
 
 export interface PostPayload {
   workspaceId?: string;
   text: string;
   instagramFormat?: "post" | "reel" | "story";
+  youtubePostType?: "video" | "community";
   mediaMimeTypes: string[];
   mediaUrls?: string[];
   accessToken?: string;

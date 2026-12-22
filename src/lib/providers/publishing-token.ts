@@ -15,7 +15,7 @@ export async function publishingToken(db: AppDatabase, accountId: string, adapte
   const condition = eq(oauthCredentials.socialAccountId, accountId);
   const [row] = await db.select().from(oauthCredentials).where(condition);
   if (!row) return undefined;
-  const supportsRefresh = adapter instanceof PinterestAdapter || adapter instanceof YouTubeAdapter;
+  const supportsRefresh = adapter instanceof PinterestAdapter || adapter instanceof YouTubeAdapter || adapter.providerKey === "instagram";
   if (!supportsRefresh || !row.expiresAt || row.expiresAt.getTime() > Date.now() + 60000) {
     return decryptSecret(row.encryptedAccessToken);
   }
@@ -26,8 +26,12 @@ export async function publishingToken(db: AppDatabase, accountId: string, adapte
     if (!current.expiresAt || current.expiresAt.getTime() > Date.now() + 60000) {
       return decryptSecret(current.encryptedAccessToken);
     }
-    if (!current.encryptedRefreshToken) return undefined;
-    const next = await adapter.refreshToken(decryptSecret(current.encryptedRefreshToken));
+    const [socialAccount] = await tx.select({ authMethod: socialAccounts.authMethod }).from(socialAccounts).where(eq(socialAccounts.id, accountId));
+    if (!current.encryptedRefreshToken && !(adapter.providerKey === "instagram" && (socialAccount?.authMethod === "instagram_login" || socialAccount?.authMethod === "facebook_login"))) return undefined;
+    const refreshCredential = current.encryptedRefreshToken ? decryptSecret(current.encryptedRefreshToken) : decryptSecret(current.encryptedAccessToken);
+    const next = adapter.providerKey === "instagram"
+      ? await (adapter as SocialProviderAdapter & { refreshToken(token: string, method?: string): Promise<import("./types").CredentialResult> }).refreshToken(refreshCredential, socialAccount?.authMethod ?? undefined)
+      : await (adapter as PinterestAdapter | YouTubeAdapter).refreshToken(refreshCredential);
     await tx.update(oauthCredentials).set({
       encryptedAccessToken: encryptSecret(next.accessToken),
       encryptedRefreshToken: next.refreshToken ? encryptSecret(next.refreshToken) : current.encryptedRefreshToken,

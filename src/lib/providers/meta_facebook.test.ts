@@ -88,6 +88,52 @@ test("Facebook Pages can publish while personal profiles are identity-only", asy
   );
 });
 
+test("Facebook publishing converts uploaded relative image URLs into public photo URLs", async (t) => {
+  const previous = process.env.NEXT_PUBLIC_APP_URL;
+  process.env.NEXT_PUBLIC_APP_URL = "https://social.example.test";
+  t.after(() => {
+    if (previous === undefined) delete process.env.NEXT_PUBLIC_APP_URL;
+    else process.env.NEXT_PUBLIC_APP_URL = previous;
+  });
+  let requestedUrl = "";
+  let submittedPhotoUrl = "";
+  t.mock.method(globalThis, "fetch", async (input: string | URL | Request, init?: RequestInit) => {
+    requestedUrl = String(input);
+    submittedPhotoUrl = new URLSearchParams(init?.body as URLSearchParams).get("url") || "";
+    return Response.json({ id: "photo-1", post_id: "page-1_post-1" });
+  });
+  const result = await new MetaFacebookAdapter().publish(
+    { externalAccountId: "page-1", displayName: "Page", handle: "page-1", accountType: "facebook_page" },
+    { text: "Caption", mediaUrls: ["/uploads/workspace/image.jpg"], mediaMimeTypes: ["image/jpeg"], accessToken: "test-token" },
+    "idempotency"
+  );
+  assert.match(requestedUrl, /\/page-1\/photos$/);
+  assert.equal(submittedPhotoUrl, "https://social.example.test/uploads/workspace/image.jpg");
+  assert.equal(result.status, "PUBLISHED");
+});
+
+test("Facebook publishing fails clearly instead of silently dropping a non-public image", async (t) => {
+  const previous = process.env.NEXT_PUBLIC_APP_URL;
+  delete process.env.NEXT_PUBLIC_APP_URL;
+  delete process.env.PUBLIC_MEDIA_BASE_URL;
+  t.after(() => {
+    if (previous !== undefined) process.env.NEXT_PUBLIC_APP_URL = previous;
+  });
+  let fetchCalled = false;
+  t.mock.method(globalThis, "fetch", async () => {
+    fetchCalled = true;
+    return Response.json({ id: "should-not-publish" });
+  });
+  const result = await new MetaFacebookAdapter().publish(
+    { externalAccountId: "page-1", displayName: "Page", handle: "page-1", accountType: "facebook_page" },
+    { text: "Caption", mediaUrls: ["/uploads/workspace/image.jpg"], mediaMimeTypes: ["image/jpeg"], accessToken: "test-token" },
+    "idempotency"
+  );
+  assert.equal(fetchCalled, false);
+  assert.equal(result.status, "FAILED");
+  assert.equal(result.errorCode, "PUBLIC_MEDIA_URL_REQUIRED");
+});
+
 test("Facebook Page discovery skips pages without tokens when publishable pages exist and captures Meta Graph errors", async (t) => {
   const adapter = new MetaFacebookAdapter();
 
