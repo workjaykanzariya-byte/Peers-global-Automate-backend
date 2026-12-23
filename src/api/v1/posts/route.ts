@@ -24,7 +24,7 @@ const createPostSchema = z.object({
         customCopy: z.string().max(5000).optional(),
         mediaAssetIds: z.array(z.string().uuid()).default([]),
         instagramFormat: z.enum(["post", "reel", "story"]).optional(),
-        youtubePostType: z.enum(["video", "community"]).default("video"),
+        youtubePostType: z.enum(["video", "community"]).optional(),
       })
     )
     .min(1),
@@ -135,7 +135,7 @@ export async function POST(request: NextRequest) {
           customCopy: v.customCopy ?? null,
           mediaAssetIds: v.mediaAssetIds,
           instagramFormat: v.instagramFormat ?? null,
-          youtubePostType: v.youtubePostType,
+          youtubePostType: v.youtubePostType ?? "video",
           targetStatus: "DRAFT",
         })
         .returning();

@@ -20,7 +20,7 @@ const updatePostSchema = z.object({
     customCopy: z.string().max(5000).optional(),
     mediaAssetIds: z.array(z.string().uuid()).default([]),
     instagramFormat: z.enum(["post", "reel", "story"]).optional(),
-    youtubePostType: z.enum(["video", "community"]).default("video"),
+    youtubePostType: z.enum(["video", "community"]).optional(),
   })).min(1).optional(),
 });
 
@@ -117,7 +117,7 @@ export async function PATCH(
           customCopy: variant.customCopy ?? null,
           mediaAssetIds: variant.mediaAssetIds,
           instagramFormat: variant.instagramFormat ?? null,
-          youtubePostType: variant.youtubePostType,
+          youtubePostType: variant.youtubePostType ?? "video",
           targetStatus: "DRAFT",
         })));
       }
