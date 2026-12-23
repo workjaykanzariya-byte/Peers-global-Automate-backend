@@ -35,7 +35,8 @@ test("UnityAppAdapter publish uploads media, attaches media ID, and logs safe di
   });
 
   let calls = 0;
-  t.mock.method(globalThis, "fetch", async (url: string | URL) => {
+  let postedPayload: Record<string, unknown> | undefined;
+  t.mock.method(globalThis, "fetch", async (url: string | URL, init?: RequestInit) => {
     calls += 1;
     const href = String(url);
     if (href.endsWith("/api/v1/files/upload")) {
@@ -43,14 +44,17 @@ test("UnityAppAdapter publish uploads media, attaches media ID, and logs safe di
         {
           success: true,
           data: {
-            id: "file-uuid-123",
-            url: "https://dev.peersunity.com/api/v1/files/file-uuid-123",
+            asset: {
+              id: "file-uuid-123",
+              url: "/uploads/workspace-1/test-image.png",
+            },
           },
         },
         { status: 201 }
       );
     }
     if (href.endsWith("/api/v1/posts")) {
+      postedPayload = JSON.parse(String(init?.body)) as Record<string, unknown>;
       return Response.json(
         {
           success: true,
@@ -91,6 +95,9 @@ test("UnityAppAdapter publish uploads media, attaches media ID, and logs safe di
   assert.equal(calls, 2);
   assert.equal(result.status, "PUBLISHED");
   assert.equal(result.externalPostId, "post-uuid-456");
+  assert.deepEqual(postedPayload?.media, [
+    { id: "file-uuid-123", type: "image" },
+  ]);
 
   const logText = JSON.stringify(infoLogs);
   assert.match(logText, /"uploadStatus":201/);
