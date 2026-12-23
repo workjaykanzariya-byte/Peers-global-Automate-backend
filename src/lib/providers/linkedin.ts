@@ -232,6 +232,10 @@ export class LinkedInAdapter implements SocialProviderAdapter {
           registerUploadRequest: {
             recipes: [recipe],
             owner: authorUrn,
+            // LinkedIn processes image assets asynchronously by default. A post
+            // created before that processing finishes can publish without a
+            // renderable image, so request a completed image upload response.
+            ...(isVideo ? {} : { supportedUploadMechanism: ["SYNCHRONOUS_UPLOAD"] }),
             serviceRelationships: [
               {
                 relationshipType: "OWNER",
