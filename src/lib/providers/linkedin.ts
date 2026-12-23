@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import sharp from "sharp";
 import {
   AuthorizationUrl,
   CapabilitySet,
@@ -301,6 +302,34 @@ export class LinkedInAdapter implements SocialProviderAdapter {
           mediaUrl.replace(/^\/+/, "")
         );
         fileBytes = await fs.readFile(localPath);
+      }
+
+      if (!isVideo && mimeType.startsWith("image/")) {
+        try {
+          fileBytes = await sharp(fileBytes).rotate().toBuffer();
+          const image = sharp(fileBytes);
+          const metadata = await image.metadata();
+          if (metadata.width && metadata.height && metadata.height / metadata.width > 1.25) {
+            const targetWidth = Math.ceil(metadata.height / 1.25);
+            const sidePadding = Math.ceil((targetWidth - metadata.width) / 2);
+            fileBytes = await image
+              .extend({
+                left: sidePadding,
+                right: targetWidth - metadata.width - sidePadding,
+                top: 0,
+                bottom: 0,
+                background: { r: 255, g: 255, b: 255, alpha: 1 },
+              })
+              .toBuffer();
+          }
+        } catch {
+          return {
+            status: "FAILED",
+            errorCode: "LINKEDIN_MEDIA_PROCESSING_FAILED",
+            errorMessage: "Could not prepare the image for LinkedIn without cropping.",
+            retryable: false,
+          };
+        }
       }
 
       const uploadRes = await fetch(uploadUrl, {
