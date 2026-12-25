@@ -199,11 +199,20 @@ export class UnityAppAdapter implements SocialProviderAdapter {
       const uploadJson = (await uploadRes.json().catch(() => ({}))) as {
         id?: string;
         url?: string;
-        data?: { id?: string; url?: string };
+        asset?: { id?: string; url?: string; filename?: string };
+        data?: {
+          id?: string;
+          url?: string;
+          asset?: { id?: string; url?: string; filename?: string };
+        };
         message?: string;
       };
-      const fileId = uploadJson.data?.id ?? uploadJson.id;
+      // Peers Automate's upload API wraps the media record as data.asset;
+      // Unity's own upload API may instead return data.id.
+      const uploadedAsset = uploadJson.data?.asset ?? uploadJson.asset;
+      const fileId = uploadedAsset?.id ?? uploadJson.data?.id ?? uploadJson.id;
       const uploadedFileUrl =
+        uploadedAsset?.url ??
         uploadJson.data?.url ??
         uploadJson.url ??
         (fileId ? `${baseUrl}/api/v1/files/${fileId}` : null);

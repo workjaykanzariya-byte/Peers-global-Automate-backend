@@ -15,7 +15,7 @@ export interface OAuthContext {
   state: string;
   redirectUri: string;
   codeVerifier?: string;
-  authMethod?: "instagram_login" | "facebook_login";
+  authMethod?: "instagram_login" | "facebook_login" | "instagram_unified";
 }
 
 export interface AuthorizationUrl {
@@ -29,7 +29,7 @@ export interface OAuthCallbackParams {
   state: string;
   redirectUri: string;
   codeVerifier?: string;
-  authMethod?: "instagram_login" | "facebook_login";
+  authMethod?: "instagram_login" | "facebook_login" | "instagram_unified";
 }
 
 export interface CredentialResult {
@@ -37,6 +37,7 @@ export interface CredentialResult {
   refreshToken?: string;
   expiresAt?: Date;
   grantedScopes: string[];
+  authMethod?: "instagram_login" | "facebook_login" | "instagram_unified";
 }
 
 export interface ExternalAccount {
@@ -49,7 +50,7 @@ export interface ExternalAccount {
   accountType: string;
   tasks?: string[];
   linkedPageId?: string;
-  authMethod?: "instagram_login" | "facebook_login";
+  authMethod?: "instagram_login" | "facebook_login" | "instagram_unified";
 }
 
 export interface PostPayload {

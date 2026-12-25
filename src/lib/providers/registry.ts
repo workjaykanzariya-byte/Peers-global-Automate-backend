@@ -15,6 +15,11 @@ export interface ProviderCatalogEntry {
   name: string;
   isSandbox: boolean;
   configured: boolean;
+  authMethods?: {
+    instagramLogin: boolean;
+    facebookLogin: boolean;
+    instagramUnified: boolean;
+  };
   adapterAvailable?: boolean;
   supportedActions?: {
     oauth: boolean;
@@ -44,9 +49,17 @@ export const PROVIDER_CATALOG: ProviderCatalogEntry[] = [
     name: "Instagram Professional",
     isSandbox: false,
     configured: Boolean(
-      process.env.META_APP_ID && process.env.META_APP_SECRET
+      (process.env.META_APP_ID && process.env.META_APP_SECRET) ||
+        (process.env.INSTAGRAM_CONFIG_ID &&
+          process.env.META_APP_ID &&
+          process.env.META_APP_SECRET) ||
+        (process.env.INSTAGRAM_CLIENT_ID &&
+          process.env.INSTAGRAM_CLIENT_SECRET)
     ),
-    requiredEnvVars: ["META_APP_ID", "META_APP_SECRET"],
+    requiredEnvVars: [
+      "INSTAGRAM_CLIENT_ID and INSTAGRAM_CLIENT_SECRET",
+      "META_APP_ID and META_APP_SECRET for Facebook Login",
+    ],
     potentialCoverage: ["Publishing", "Comments", "Messaging", "Insights"],
     docsUrl: "https://developers.facebook.com/docs/instagram-platform/",
   },
@@ -159,6 +172,24 @@ export function getProviderCatalogEntry(
     ...entry,
     adapterAvailable: Boolean(adapter),
     configured: Boolean(adapter) && envConfigured,
+    ...(entry.key === "instagram"
+      ? {
+          authMethods: {
+            instagramLogin: Boolean(
+              process.env.INSTAGRAM_CLIENT_ID &&
+                process.env.INSTAGRAM_CLIENT_SECRET
+            ),
+            facebookLogin: Boolean(
+              process.env.META_APP_ID && process.env.META_APP_SECRET
+            ),
+            instagramUnified: Boolean(
+              process.env.INSTAGRAM_CONFIG_ID &&
+                process.env.META_APP_ID &&
+                process.env.META_APP_SECRET
+            ),
+          },
+        }
+      : {}),
     supportedActions: {
       oauth: Boolean(adapter),
       publish: Boolean(adapter?.publish),

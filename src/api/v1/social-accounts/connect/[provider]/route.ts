@@ -25,11 +25,11 @@ export async function POST(
   const requestId = createRequestId();
   try {
     const { provider } = await context.params;
-    let authMethod: "instagram_login" | "facebook_login" | undefined;
+    let authMethod: "instagram_login" | "facebook_login" | "instagram_unified" | undefined;
     if (provider === "instagram") {
       const body = await request.json().catch(() => ({}));
-      const parsed = z.object({ authMethod: z.enum(["instagram_login", "facebook_login"]) }).safeParse(body);
-      if (!parsed.success) throw new ApiError(422, "VALIDATION_ERROR", "Choose instagram_login or facebook_login.");
+      const parsed = z.object({ authMethod: z.enum(["instagram_login", "facebook_login", "instagram_unified"]) }).safeParse(body);
+      if (!parsed.success) throw new ApiError(422, "VALIDATION_ERROR", "Choose instagram_login, instagram_unified, or facebook_login.");
       authMethod = parsed.data.authMethod;
     }
     const db = await getDb();
@@ -39,7 +39,37 @@ export async function POST(
     if (!catalog) {
       throw new ApiError(404, "NOT_FOUND", `Unknown provider: ${provider}`);
     }
-    if (!catalog.configured) {
+    if (provider === "instagram") {
+      const directLoginConfigured = Boolean(
+        process.env.INSTAGRAM_CLIENT_ID &&
+          process.env.INSTAGRAM_CLIENT_SECRET
+      );
+      const facebookLoginConfigured = Boolean(
+        process.env.META_APP_ID && process.env.META_APP_SECRET
+      );
+      const unifiedLoginConfigured = Boolean(
+        process.env.INSTAGRAM_CONFIG_ID &&
+          process.env.META_APP_ID &&
+          process.env.META_APP_SECRET
+      );
+      const methodConfigured =
+        authMethod === "instagram_login"
+          ? directLoginConfigured
+          : authMethod === "instagram_unified"
+            ? unifiedLoginConfigured
+            : facebookLoginConfigured;
+      if (!methodConfigured) {
+        throw new ApiError(
+          422,
+          "NOT_SUPPORTED",
+          authMethod === "instagram_login"
+            ? "Direct Instagram Login is not configured. Set INSTAGRAM_CLIENT_ID and INSTAGRAM_CLIENT_SECRET."
+            : authMethod === "instagram_unified"
+              ? "Instagram Unified Login is not configured. Set INSTAGRAM_CONFIG_ID and the Meta app credentials."
+              : "Facebook Login for Instagram is not configured. Set META_APP_ID and META_APP_SECRET."
+        );
+      }
+    } else if (!catalog.configured) {
       throw new ApiError(
         422,
         "NOT_SUPPORTED",
