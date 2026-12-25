@@ -70,8 +70,8 @@ export async function PATCH(
     if (!existing) {
       throw new ApiError(404, "NOT_FOUND", "Post not found.");
     }
-    if (existing.status !== "DRAFT" && existing.status !== "FAILED") {
-      throw new ApiError(409, "CONFLICT", "Only drafts and fully failed posts can be edited.");
+    if (existing.status !== "DRAFT" && existing.status !== "FAILED" && existing.status !== "SCHEDULED") {
+      throw new ApiError(409, "CONFLICT", "Only drafts, scheduled posts, and fully failed posts can be edited.");
     }
     if (input.variants) {
       const accountIds = input.variants.map((variant) => variant.socialAccountId);
@@ -105,7 +105,7 @@ export async function PATCH(
     const updated = await db.transaction(async (transaction) => {
       const [post] = await transaction.update(posts)
         .set({ title: input.title, sharedCopy: input.sharedCopy, status: "DRAFT", updatedAt: new Date() })
-        .where(and(eq(posts.id, id), eq(posts.workspaceId, ctx.workspaceId), inArray(posts.status, ["DRAFT", "FAILED"])))
+        .where(and(eq(posts.id, id), eq(posts.workspaceId, ctx.workspaceId), inArray(posts.status, ["DRAFT", "FAILED", "SCHEDULED"])))
         .returning();
       if (!post) throw new ApiError(409, "CONFLICT", "This draft has already changed status.");
       if (input.variants) {

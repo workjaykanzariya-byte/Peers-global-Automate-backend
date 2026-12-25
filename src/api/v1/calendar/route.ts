@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { asc, eq } from "drizzle-orm";
+import { asc, eq, inArray } from "drizzle-orm";
 import { getDb } from "@/db";
 import { mediaAssets, posts, postVariants, socialAccounts } from "@/db/schema";
 import { apiError, apiSuccess, createRequestId } from "@/lib/api/response";
@@ -36,33 +36,25 @@ export async function GET(request: NextRequest) {
           .where(eq(postVariants.postId, p.id));
 
         const targets = await Promise.all(targetRows.map(async (target) => {
-          const mediaId = target.mediaAssetIds?.[0];
-          if (!mediaId) return { ...target, mediaUrl: null, mediaMimeType: null };
-          const [asset] = await db
-            .select({ url: mediaAssets.url, mimeType: mediaAssets.mimeType })
+          const ids = target.mediaAssetIds ?? [];
+          if (!ids.length) return { ...target, mediaItems: [], mediaUrl: null, mediaMimeType: null };
+          const assets = await db
+            .select({ id: mediaAssets.id, url: mediaAssets.url, mimeType: mediaAssets.mimeType })
             .from(mediaAssets)
-            .where(eq(mediaAssets.id, mediaId))
-            .limit(1);
-          return { ...target, mediaUrl: asset?.url ?? null, mediaMimeType: asset?.mimeType ?? null };
+            .where(inArray(mediaAssets.id, ids));
+          const byId = new Map(assets.map((asset) => [asset.id, asset]));
+          const mediaItems = ids.flatMap((mediaId) => {
+            const asset = byId.get(mediaId);
+            return asset ? [{ url: asset.url, mimeType: asset.mimeType }] : [];
+          });
+          return { ...target, mediaItems, mediaUrl: mediaItems[0]?.url ?? null, mediaMimeType: mediaItems[0]?.mimeType ?? null };
         }));
 
-        const firstMediaId = targets.find(
-          (t) => Array.isArray(t.mediaAssetIds) && t.mediaAssetIds.length > 0
-        )?.mediaAssetIds?.[0];
+        const mediaItems = targets.flatMap((target) => target.mediaItems);
+        const mediaUrl = mediaItems[0]?.url ?? null;
+        const mediaMimeType = mediaItems[0]?.mimeType ?? null;
 
-        let mediaUrl: string | null = null;
-        let mediaMimeType: string | null = null;
-        if (firstMediaId) {
-          const mediaRows = await db
-            .select({ url: mediaAssets.url, mimeType: mediaAssets.mimeType })
-            .from(mediaAssets)
-            .where(eq(mediaAssets.id, firstMediaId))
-            .limit(1);
-          mediaUrl = mediaRows[0]?.url ?? null;
-          mediaMimeType = mediaRows[0]?.mimeType ?? null;
-        }
-
-        return { ...p, targets, mediaUrl, mediaMimeType };
+        return { ...p, targets, mediaItems, mediaUrl, mediaMimeType };
       })
     );
 
