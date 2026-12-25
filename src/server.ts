@@ -525,4 +525,40 @@ app.patch("/api/admin/subscriptions/:workspaceId", async (req, res) => {
 
 app.listen(port, () => {
   console.log(`Peers Automate Admin Backend running at http://localhost:${port}`);
+  // The scheduler token is generated per process and never persisted or logged.
+  // Only this backend process can invoke the worker without a user session.
+  process.env.SCHEDULER_INTERNAL_TOKEN ||= randomBytes(32).toString("hex");
+  let schedulerRunning = false;
+  const processDueScheduledPosts = async () => {
+    if (schedulerRunning) return;
+    schedulerRunning = true;
+    try {
+      const dueWorkspaces = await pool.query<{ workspace_id: string }>(`
+        SELECT DISTINCT workspace_id
+        FROM publish_jobs
+        WHERE status = 'PENDING' AND run_at <= NOW()
+        ORDER BY workspace_id
+        LIMIT 100
+      `);
+      for (const row of dueWorkspaces.rows) {
+        const response = await fetch(`http://127.0.0.1:${port}/api/v1/worker/run`, {
+          method: "POST",
+          headers: {
+            "x-internal-scheduler-token": process.env.SCHEDULER_INTERNAL_TOKEN!,
+            "x-workspace-id": row.workspace_id,
+          },
+        });
+        if (!response.ok) {
+          console.error(`[Publish Scheduler] Worker returned HTTP ${response.status} for a due workspace.`);
+        }
+      }
+    } catch (error) {
+      console.error("[Publish Scheduler] Could not process due scheduled posts:", error);
+    } finally {
+      schedulerRunning = false;
+    }
+  };
+  const schedulerTimer = setInterval(() => void processDueScheduledPosts(), 15_000);
+  schedulerTimer.unref();
+  void processDueScheduledPosts();
 });

@@ -19,7 +19,15 @@ export async function POST(request: NextRequest) {
   const requestId = createRequestId();
   try {
     const db = await getDb();
-    const ctx = await requireWorkspaceContext(request, db, "content.publish");
+    const internalToken = process.env.SCHEDULER_INTERNAL_TOKEN;
+    const suppliedToken = request.headers.get("x-internal-scheduler-token");
+    const scheduledWorkspaceId = request.headers.get("x-workspace-id");
+    const internalSchedulerCall = Boolean(
+      internalToken && suppliedToken && suppliedToken === internalToken && scheduledWorkspaceId
+    );
+    const workspaceId = internalSchedulerCall
+      ? scheduledWorkspaceId!
+      : (await requireWorkspaceContext(request, db, "content.publish")).workspaceId;
 
     const now = new Date();
     const dueJobs = await db
@@ -27,7 +35,7 @@ export async function POST(request: NextRequest) {
       .from(publishJobs)
       .where(
         and(
-          eq(publishJobs.workspaceId, ctx.workspaceId),
+          eq(publishJobs.workspaceId, workspaceId),
           eq(publishJobs.status, "PENDING"),
           lte(publishJobs.runAt, now)
         )
@@ -112,7 +120,7 @@ export async function POST(request: NextRequest) {
           {
             text: variantRow.customCopy ?? postRow.sharedCopy,
             mediaMimeTypes: mediaRows.map((m) => m.mimeType),
-            workspaceId: ctx.workspaceId,
+            workspaceId,
             mediaUrls: mediaRows.map((m) => m.url),
             instagramFormat: variantRow.instagramFormat as "post" | "reel" | "story" | undefined,
             youtubePostType: (variantRow.youtubePostType ?? "video") as "video" | "community",
