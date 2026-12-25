@@ -136,7 +136,11 @@ export async function GET(
         state,
         redirectUri: oauthState.redirectUri,
         codeVerifier: oauthState.codeVerifier ?? undefined,
-        authMethod: oauthState.authMethod === "facebook_login" ? "facebook_login" : "instagram_login",
+        authMethod: oauthState.authMethod === "instagram_unified"
+          ? "instagram_unified"
+          : oauthState.authMethod === "facebook_login"
+            ? "facebook_login"
+            : "instagram_login",
       });
 
       eligible = await adapter.listEligibleAccounts(credential);

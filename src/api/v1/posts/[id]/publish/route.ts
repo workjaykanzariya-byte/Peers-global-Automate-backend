@@ -247,7 +247,7 @@ export async function POST(
           displayName: v.displayName,
           handle: v.handle,
           accountType: v.accountType,
-          authMethod: v.authMethod === "instagram_login" || v.authMethod === "facebook_login" ? v.authMethod : undefined,
+          authMethod: v.authMethod === "instagram_login" || v.authMethod === "facebook_login" || v.authMethod === "instagram_unified" ? v.authMethod : undefined,
         },
         {
           text: v.customCopy ?? post.sharedCopy,

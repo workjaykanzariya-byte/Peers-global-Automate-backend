@@ -83,7 +83,6 @@ export class InstagramAdapter implements SocialProviderAdapter {
   }
 
   async beginOAuth(ctx: OAuthContext): Promise<AuthorizationUrl> {
-    const { appId } = getMetaCredentials();
     const redirectUri = process.env.INSTAGRAM_REDIRECT_URI || ctx.redirectUri;
     if (ctx.authMethod === "instagram_login") {
       const instagramId = process.env.INSTAGRAM_CLIENT_ID;
@@ -91,8 +90,13 @@ export class InstagramAdapter implements SocialProviderAdapter {
       const params = new URLSearchParams({ client_id: instagramId, redirect_uri: redirectUri, response_type: "code", scope: "instagram_business_basic,instagram_business_content_publishing", state: ctx.state, enable_fb_login: "0" });
       return { url: `https://www.instagram.com/oauth/authorize?${params}`, state: ctx.state, usesPkce: false };
     }
-    const configId =
-      process.env.INSTAGRAM_CONFIG_ID || process.env.META_CONFIG_ID;
+    const { appId } = getMetaCredentials();
+    const configId = ctx.authMethod === "instagram_unified"
+      ? process.env.INSTAGRAM_CONFIG_ID
+      : process.env.META_CONFIG_ID;
+    if (ctx.authMethod === "instagram_unified" && !configId) {
+      throw new Error("INSTAGRAM_CONFIG_ID is required for Instagram Unified Login.");
+    }
     const params = new URLSearchParams({
       client_id: appId,
       redirect_uri: redirectUri,
@@ -116,7 +120,6 @@ export class InstagramAdapter implements SocialProviderAdapter {
   async handleOAuthCallback(
     params: OAuthCallbackParams
   ): Promise<CredentialResult> {
-    const { appId, appSecret } = getMetaCredentials();
     const redirectUri =
       process.env.INSTAGRAM_REDIRECT_URI || params.redirectUri;
 
@@ -135,6 +138,8 @@ export class InstagramAdapter implements SocialProviderAdapter {
       if (!longResponse.ok || !long.access_token) throw new Error(long.error?.message || "Instagram long-lived token exchange failed.");
       return { accessToken: long.access_token, expiresAt: long.expires_in ? new Date(Date.now() + long.expires_in * 1000) : undefined, grantedScopes: ["instagram_business_basic", "instagram_business_content_publishing"] };
     }
+
+    const { appId, appSecret } = getMetaCredentials();
 
     const tokenUrl = new URL(`${META_GRAPH_BASE}/oauth/access_token`);
     tokenUrl.searchParams.set("client_id", appId);
@@ -160,6 +165,17 @@ export class InstagramAdapter implements SocialProviderAdapter {
       );
     }
 
+    if (params.authMethod === "instagram_unified") {
+      return {
+        accessToken: data.access_token,
+        expiresAt: data.expires_in
+          ? new Date(Date.now() + data.expires_in * 1000)
+          : undefined,
+        grantedScopes: ["instagram_basic", "instagram_content_publish"],
+        authMethod: "instagram_unified",
+      };
+    }
+
     // Exchange for a long-lived user token (60 days)
     const longLivedUrl = new URL(`${META_GRAPH_BASE}/oauth/access_token`);
     longLivedUrl.searchParams.set("grant_type", "fb_exchange_token");
@@ -183,6 +199,7 @@ export class InstagramAdapter implements SocialProviderAdapter {
       accessToken: finalToken,
       expiresAt,
       grantedScopes: INSTAGRAM_SCOPES,
+      authMethod: "facebook_login",
     };
   }
 
@@ -227,6 +244,28 @@ export class InstagramAdapter implements SocialProviderAdapter {
   async listEligibleAccounts(
     credential: CredentialResult
   ): Promise<ExternalAccount[]> {
+    if (credential.authMethod === "instagram_unified") {
+      const accountsUrl = new URL(`${META_GRAPH_BASE}/me/assigned_instagram_accounts`);
+      accountsUrl.search = new URLSearchParams({
+        fields: "id,username",
+        access_token: credential.accessToken,
+      }).toString();
+      const response = await fetchWithRetry(accountsUrl.toString());
+      const data = await response.json() as {
+        data?: Array<{ id: string; username?: string }>;
+        error?: { message?: string };
+      };
+      if (!response.ok) {
+        throw new Error(data.error?.message || "Could not list Instagram accounts shared through Unified Login.");
+      }
+      return (data.data ?? []).map((account) => ({
+        externalAccountId: account.id,
+        displayName: account.username || account.id,
+        handle: account.username ? `@${account.username}` : account.id,
+        accountType: "instagram_business",
+        authMethod: "instagram_unified",
+      }));
+    }
     if (credential.grantedScopes.includes("instagram_business_basic")) {
       const profileUrl = new URL("https://graph.instagram.com/v23.0/me");
       profileUrl.search = new URLSearchParams({ fields: "user_id,username,account_type,profile_picture_url", access_token: credential.accessToken }).toString();
