@@ -134,6 +134,20 @@ export const PROVIDER_CATALOG: ProviderCatalogEntry[] = [
     potentialCoverage: ["Community posting", "Public & Circle visibility"],
     docsUrl: "",
   },
+  {
+    key: "unity_app_dev",
+    name: "Peers Global Unity (Dev)",
+    isSandbox: false,
+    configured: Boolean(
+      process.env.UNITY_APP_DEV_TOKEN ||
+        process.env.UNITY_APP_TOKEN ||
+        ((process.env.UNITY_APP_DEV_EMAIL || process.env.UNITY_APP_EMAIL) &&
+          (process.env.UNITY_APP_DEV_PASSWORD || process.env.UNITY_APP_PASSWORD))
+    ),
+    requiredEnvVars: ["UNITY_APP_DEV_URL", "UNITY_APP_DEV_TOKEN"],
+    potentialCoverage: ["Community posting", "Public & Circle visibility"],
+    docsUrl: "",
+  },
 ];
 
 const ADAPTERS: Record<string, SocialProviderAdapter> = {
@@ -146,7 +160,8 @@ const ADAPTERS: Record<string, SocialProviderAdapter> = {
   x: new XAdapter(),
   pinterest: new PinterestAdapter(),
   google_business: new GoogleBusinessAdapter(),
-  unity_app: new UnityAppAdapter(),
+  unity_app: new UnityAppAdapter("prod"),
+  unity_app_dev: new UnityAppAdapter("dev"),
 };
 
 export function getProviderAdapter(

@@ -13,25 +13,43 @@ import {
   ValidationResult,
 } from "./types";
 
-function getUnityAppConfig() {
+function getUnityAppConfig(env: "prod" | "dev" = "prod") {
+  const isDev = env === "dev";
   const baseUrl = (
-    process.env.UNITY_APP_URL || "http://127.0.0.1:8000"
+    (isDev ? process.env.UNITY_APP_DEV_URL : process.env.UNITY_APP_URL) ||
+    (isDev ? "https://dev.peersunity.com" : "https://peersunity.com")
   ).replace(/\/+$/, "");
-  const token = process.env.UNITY_APP_TOKEN;
-  const email = process.env.UNITY_APP_EMAIL;
-  const password = process.env.UNITY_APP_PASSWORD;
+  const token = isDev
+    ? process.env.UNITY_APP_DEV_TOKEN || process.env.UNITY_APP_TOKEN
+    : process.env.UNITY_APP_TOKEN;
+  const email = isDev
+    ? process.env.UNITY_APP_DEV_EMAIL || process.env.UNITY_APP_EMAIL
+    : process.env.UNITY_APP_EMAIL;
+  const password = isDev
+    ? process.env.UNITY_APP_DEV_PASSWORD || process.env.UNITY_APP_PASSWORD
+    : process.env.UNITY_APP_PASSWORD;
 
   if (!token && (!email || !password)) {
     throw new Error(
-      "UNITY_APP_TOKEN or (UNITY_APP_EMAIL and UNITY_APP_PASSWORD) must be configured."
+      isDev
+        ? "UNITY_APP_DEV_TOKEN or (UNITY_APP_DEV_EMAIL and UNITY_APP_DEV_PASSWORD) must be configured."
+        : "UNITY_APP_TOKEN or (UNITY_APP_EMAIL and UNITY_APP_PASSWORD) must be configured."
     );
   }
   return { baseUrl, token, email, password };
 }
 
 export class UnityAppAdapter implements SocialProviderAdapter {
-  providerKey = "unity_app";
-  displayName = "Peers Global Unity";
+  private readonly env: "prod" | "dev";
+  providerKey: string;
+  displayName: string;
+
+  constructor(env: "prod" | "dev" = "prod") {
+    this.env = env;
+    this.providerKey = env === "dev" ? "unity_app_dev" : "unity_app";
+    this.displayName =
+      env === "dev" ? "Peers Global Unity (Dev)" : "Peers Global Unity";
+  }
 
   async getCapabilities(): Promise<CapabilitySet> {
     return {
@@ -47,7 +65,7 @@ export class UnityAppAdapter implements SocialProviderAdapter {
   }
 
   async beginOAuth(ctx: OAuthContext): Promise<AuthorizationUrl> {
-    getUnityAppConfig();
+    getUnityAppConfig(this.env);
     const url = `${ctx.redirectUri}?code=unity_app_env&state=${encodeURIComponent(ctx.state)}`;
     return {
       url,
@@ -59,7 +77,7 @@ export class UnityAppAdapter implements SocialProviderAdapter {
   async handleOAuthCallback(
     _params: OAuthCallbackParams
   ): Promise<CredentialResult> {
-    const { baseUrl, token, email, password } = getUnityAppConfig();
+    const { baseUrl, token, email, password } = getUnityAppConfig(this.env);
 
     if (token) {
       return {
@@ -113,7 +131,7 @@ export class UnityAppAdapter implements SocialProviderAdapter {
   async listEligibleAccounts(
     _credential: CredentialResult
   ): Promise<ExternalAccount[]> {
-    const { email } = getUnityAppConfig();
+    const { email } = getUnityAppConfig(this.env);
     return [
       {
         externalAccountId: email || "unity-app-user",
@@ -143,7 +161,7 @@ export class UnityAppAdapter implements SocialProviderAdapter {
     payload: PostPayload,
     _idempotencyKey: string
   ): Promise<PublishResult> {
-    const { baseUrl } = getUnityAppConfig();
+    const { baseUrl } = getUnityAppConfig(this.env);
     const token = payload.accessToken;
     if (!token) {
       return {
