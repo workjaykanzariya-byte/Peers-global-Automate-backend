@@ -16,6 +16,7 @@ import { recordAuditEvent } from "@/lib/audit";
 const VerifyOtpSchema = z.object({
   email: z.string().email("Valid email is required."),
   otp: z.string().regex(/^\d{4}$/, "OTP must be 4 digits."),
+  providerKey: z.enum(["unity_app", "unity_app_dev"]).optional(),
 });
 
 export async function POST(request: NextRequest) {
@@ -29,7 +30,12 @@ export async function POST(request: NextRequest) {
       throw new ApiError(422, "VALIDATION_ERROR", parsed.error.issues[0]?.message || "Invalid OTP.");
     }
 
-    const baseUrl = (process.env.UNITY_APP_URL || "https://dev.peersunity.com").replace(/\/+$/, "");
+    const providerKey = parsed.data.providerKey ?? "unity_app";
+    const isDev = providerKey === "unity_app_dev";
+    const baseUrl = (
+      (isDev ? process.env.UNITY_APP_DEV_URL : process.env.UNITY_APP_URL) ||
+      (isDev ? "https://dev.peersunity.com" : "https://peersunity.com")
+    ).replace(/\/+$/, "");
     const res = await fetch(`${baseUrl}/api/v1/auth/verify-otp`, {
       method: "POST",
       headers: {
@@ -79,7 +85,7 @@ export async function POST(request: NextRequest) {
         .where(
           and(
             eq(socialAccounts.workspaceId, ctx.workspaceId),
-            eq(socialAccounts.providerKey, "unity_app"),
+            eq(socialAccounts.providerKey, providerKey),
             eq(socialAccounts.externalAccountId, externalAccountId)
           )
         )
@@ -102,7 +108,7 @@ export async function POST(request: NextRequest) {
           .insert(socialAccounts)
           .values({
             workspaceId: ctx.workspaceId,
-            providerKey: "unity_app",
+            providerKey,
             externalAccountId,
             displayName,
             handle,
@@ -164,7 +170,7 @@ export async function POST(request: NextRequest) {
         resourceType: "social_account",
         resourceId: accountId,
         requestId,
-        metadata: { providerKey: "unity_app", handle },
+        metadata: { providerKey, handle },
       });
       return accountId;
     });

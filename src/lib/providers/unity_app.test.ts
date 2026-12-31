@@ -109,3 +109,44 @@ test("UnityAppAdapter publish uploads media, attaches media ID, and logs safe di
   );
   assert.doesNotMatch(logText, /secret-unity-token/);
 });
+
+
+test("UnityAppAdapter supports both live (unity_app) and dev (unity_app_dev) flows", async (t) => {
+  const prevEnv = process.env;
+  t.after(() => {
+    process.env = prevEnv;
+  });
+
+  process.env = {
+    ...prevEnv,
+    UNITY_APP_URL: "https://peersunity.com",
+    UNITY_APP_TOKEN: "prod-token-123",
+    UNITY_APP_DEV_URL: "https://dev.peersunity.com",
+    UNITY_APP_DEV_TOKEN: "dev-token-456",
+  };
+
+  const { getProviderCatalogEntry } = await import("./registry");
+  const prodCatalog = getProviderCatalogEntry("unity_app");
+  const devCatalog = getProviderCatalogEntry("unity_app_dev");
+  assert.ok(prodCatalog?.adapterAvailable);
+  assert.ok(devCatalog?.adapterAvailable);
+  assert.equal(prodCatalog?.supportedActions?.publish, true);
+  assert.equal(devCatalog?.supportedActions?.publish, true);
+
+  const prodAdapter = new UnityAppAdapter("prod");
+  const devAdapter = new UnityAppAdapter("dev");
+
+  const prodCreds = await prodAdapter.handleOAuthCallback({
+    code: "unity_app_env",
+    state: "s1",
+    redirectUri: "https://social.peersglobal.com/api/v1/oauth/unity_app/callback",
+  });
+  const devCreds = await devAdapter.handleOAuthCallback({
+    code: "unity_app_env",
+    state: "s2",
+    redirectUri: "https://social.peersglobal.com/api/v1/oauth/unity_app_dev/callback",
+  });
+
+  assert.equal(prodCreds.accessToken, "prod-token-123");
+  assert.equal(devCreds.accessToken, "dev-token-456");
+});

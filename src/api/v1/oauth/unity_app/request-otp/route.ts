@@ -6,6 +6,7 @@ import { ApiError, apiError, apiSuccess, createRequestId } from "@/lib/api/respo
 
 const RequestOtpSchema = z.object({
   email: z.string().email("Valid email is required."),
+  providerKey: z.enum(["unity_app", "unity_app_dev"]).optional(),
 });
 
 export async function POST(request: NextRequest) {
@@ -19,7 +20,11 @@ export async function POST(request: NextRequest) {
       throw new ApiError(422, "VALIDATION_ERROR", parsed.error.issues[0]?.message || "Invalid email.");
     }
 
-    const baseUrl = (process.env.UNITY_APP_URL || "https://dev.peersunity.com").replace(/\/+$/, "");
+    const isDev = parsed.data.providerKey === "unity_app_dev";
+    const baseUrl = (
+      (isDev ? process.env.UNITY_APP_DEV_URL : process.env.UNITY_APP_URL) ||
+      (isDev ? "https://dev.peersunity.com" : "https://peersunity.com")
+    ).replace(/\/+$/, "");
     const res = await fetch(`${baseUrl}/api/v1/auth/request-otp`, {
       method: "POST",
       headers: {
